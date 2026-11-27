@@ -446,6 +446,48 @@ func _run() -> void:
 	_check(board.position.distance_to(board_home) < 1.0 and board.rotation == 0.0, "placa do menu no lugar certo (%s, esperado %s)" % [board.position, board_home])
 	_menu().close(true)
 
+	# --- 7. Atalho na área de trabalho (versão Windows) -------------------------
+	print("Atalho na área de trabalho")
+	_check(_main.get_node("DesktopShortcut").is_open == false, "fora da versão Windows exportada não pergunta")
+	_check(_menu().find_child("ShortcutButton", true, false) == null, "fora da versão Windows exportada não há botão")
+	DesktopShortcut.force_supported = true
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS_PATH)
+	if cfg.has_section("shortcut"):
+		cfg.erase_section("shortcut")
+	cfg.save(SETTINGS_PATH)
+	PatchNotes.mark_seen()
+	var cfg_pn := ConfigFile.new()
+	cfg_pn.load(SETTINGS_PATH)
+	cfg_pn.set_value("patch_notes", "last_seen", "0.0.0")   # notas abrem antes da pergunta
+	cfg_pn.save(SETTINGS_PATH)
+	await _open_game()
+	var ds := _main.get_node("DesktopShortcut")
+	var notes := _main.get_node("PatchNotes")
+	if DesktopShortcut.exists():
+		print("    (já existe um atalho na área de trabalho: a pergunta não aparece)")
+		_check(not ds.is_open, "com atalho já criado não pergunta")
+	else:
+		_check(notes.is_open and not ds.is_open, "a pergunta espera as notas da versão fecharem")
+		notes.close()
+		await get_tree().process_frame
+		await get_tree().process_frame
+		_check(ds.is_open, "depois das notas, pergunta se quer o atalho")
+		await _press_key(KEY_SPACE)
+		_check(ds.is_open, "com a pergunta aberta o teclado não age no jogo")
+		ds.get_node("Root").find_child("NoButton", true, false).pressed.emit()
+		_check(not ds.is_open and DesktopShortcut.was_asked(), "\"Agora não\" fecha e não pergunta de novo")
+		await _open_game()
+		await get_tree().process_frame
+		_check(not _main.get_node("DesktopShortcut").is_open, "na abertura seguinte não pergunta")
+	_check(_menu().find_child("ShortcutButton", true, false) != null, "botão no menu de opções")
+	# grava um atalho de verdade numa pasta de teste (não mexe na área de trabalho)
+	var link := OS.get_user_data_dir().path_join("teste atalho's.lnk")
+	var target := OS.get_executable_path()
+	_check(DesktopShortcut.create(target, link), "cria o atalho (caminho com espaço e apóstrofo)")
+	DirAccess.remove_absolute(link)
+	DesktopShortcut.force_supported = false
+
 	# Restaura o save original do jogador.
 	if had_save:
 		DirAccess.copy_absolute(ProjectSettings.globalize_path(BACKUP_PATH), ProjectSettings.globalize_path(SAVE_PATH))

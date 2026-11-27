@@ -14,6 +14,7 @@ extends CanvasLayer
 ##   Atalho da caldeira   -> Hotkeys (user://settings.cfg; padrão Espaço)
 ##   Notas da versão      -> PatchNotes (abre por cima do menu)
 ##   Trem flutuante       -> FloatMode (só no desktop; não aparece na Web)
+##   Criar atalho         -> DesktopShortcut (só na versão Windows exportada)
 ##   Reiniciar partida    -> pede confirmação (clique duas vezes)
 
 @export var game_path: NodePath = NodePath("../Game")
@@ -25,6 +26,7 @@ extends CanvasLayer
 
 ## Segundos para confirmar o reinício (segundo clique).
 const RESET_CONFIRM_SECONDS := 3.0
+const SHORTCUT_TEXT := "Atalho na área de trabalho"
 
 @onready var _root: Control = %Root
 @onready var _dim: ColorRect = %Dim
@@ -197,6 +199,31 @@ func _add_float_button() -> void:
 		close(true)
 		float_mode.enter())
 	row.add_child(b)
+	if _add_shortcut_button(row):
+		b.text = "Trem flutuante"   # três botões na linha: textos curtos
+		b.size_flags_stretch_ratio = 1.0
+
+
+## "Atalho na área de trabalho" (só na versão Windows exportada), na mesma
+## linha das notas e do trem flutuante (a placa já ocupa a altura da tela).
+func _add_shortcut_button(row: HBoxContainer) -> bool:
+	if not DesktopShortcut.supported():
+		return false
+	var b := Button.new()
+	b.name = "ShortcutButton"
+	b.text = SHORTCUT_TEXT
+	b.tooltip_text = "Cria um atalho do jogo na área de trabalho do Windows."
+	b.custom_minimum_size = Vector2(0, 40)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.size_flags_stretch_ratio = 1.3
+	b.add_theme_font_size_override("font_size", 14)
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(func():
+		DesktopShortcut.mark_asked()   # não pergunta mais na abertura
+		b.text = "Atalho criado!" if DesktopShortcut.create() else "Não deu certo"
+		get_tree().create_timer(3.0, true).timeout.connect(func(): b.text = SHORTCUT_TEXT))
+	row.add_child(b)
+	return true
 
 
 func _input(event: InputEvent) -> void:
