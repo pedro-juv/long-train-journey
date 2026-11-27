@@ -11,6 +11,43 @@ extends Node
 const SAVE_PATH := "user://save.json"
 const TEMP_PATH := "user://save.json.tmp"
 
+## Arquivos do jogador levados da pasta antiga para a nova (v0.10.0).
+const LEGACY_FILES := ["save.json", "settings.cfg"]
+
+
+## Roda antes da cena principal: as telas e o GameController já encontram
+## o progresso na pasta nova.
+func _ready() -> void:
+	if not OS.has_feature("web"):   # no navegador a pasta não depende do nome
+		migrate_legacy_dir(legacy_user_dir(), OS.get_user_data_dir())
+
+
+## Pasta de dados de antes da v0.10.0, quando o jogo ainda tinha o nome
+## antigo e usava a pasta padrão do Godot.
+static func legacy_user_dir() -> String:
+	var godot_dir := "godot" if OS.get_name() == "Linux" else "Godot"
+	return OS.get_data_dir().path_join(godot_dir).path_join("app_userdata").path_join("Idle Train")
+
+
+## Copia o save e as configurações da pasta antiga para a nova, só se a nova
+## ainda não tiver nenhum dos dois (nunca sobrescreve). A pasta antiga fica
+## intacta, como cópia de segurança. Retorna quantos arquivos copiou.
+static func migrate_legacy_dir(from_dir: String, to_dir: String) -> int:
+	if from_dir.simplify_path() == to_dir.simplify_path() or not DirAccess.dir_exists_absolute(from_dir):
+		return 0
+	for f in LEGACY_FILES:
+		if FileAccess.file_exists(to_dir.path_join(f)):
+			return 0
+	DirAccess.make_dir_recursive_absolute(to_dir)
+	var copied := 0
+	for f in LEGACY_FILES:
+		var src: String = from_dir.path_join(f)
+		if FileAccess.file_exists(src) and DirAccess.copy_absolute(src, to_dir.path_join(f)) == OK:
+			copied += 1
+	if copied > 0:
+		print("SaveManager: progresso copiado da pasta antiga (%d arquivo(s))." % copied)
+	return copied
+
 
 func has_save() -> bool:
 	return FileAccess.file_exists(SAVE_PATH)

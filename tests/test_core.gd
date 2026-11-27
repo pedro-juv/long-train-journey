@@ -18,7 +18,7 @@ func _check(cond: bool, msg: String) -> void:
 
 func _initialize() -> void:
 	B = load("res://autoload/balance.gd").new()
-	print("== Teste do núcleo Idle Train (Fase 1A + 1B) ==")
+	print("== Teste do núcleo Long Train Journey (Fase 1A + 1B) ==")
 	_test_producers()
 	_test_upgrades()
 	_test_speed()
@@ -32,6 +32,7 @@ func _initialize() -> void:
 	_test_offline()
 	_test_offline_matches_online()
 	_test_save_roundtrip_and_migration()
+	_test_legacy_dir_migration()
 	_test_simulation()
 	if not OS.has_environment("SKIP_LONG"):   # rota longa leva alguns minutos
 		_test_long_route()
@@ -481,6 +482,44 @@ func _test_auto_maintenance_and_materials() -> void:
 	var g2 := GameState.new(B)
 	g2.load_save(saved)
 	_check(g2.current_region() == "cinzas" and is_equal_approx(g2.component("caldeira").wear_multiplier, 1.5), "regra da região volta ao carregar")
+
+
+## Pasta antiga (nome anterior do jogo) -> pasta nova, em pastas de teste.
+func _test_legacy_dir_migration() -> void:
+	print("Migração da pasta antiga de dados")
+	var SM = load("res://autoload/save_manager.gd")
+	var base := OS.get_user_data_dir().path_join("teste_migracao")
+	var old_dir := base.path_join("antiga")
+	var new_dir := base.path_join("nova")
+	_rm_tree(base)
+	DirAccess.make_dir_recursive_absolute(old_dir)
+	_write(old_dir.path_join("save.json"), "{\"v\": 1}")
+	_write(old_dir.path_join("settings.cfg"), "[audio]\nmusic=0.5\n")
+	_check(SM.migrate_legacy_dir(old_dir, new_dir) == 2, "copia save e configurações")
+	_check(FileAccess.get_file_as_string(new_dir.path_join("save.json")) == "{\"v\": 1}", "save copiado igual")
+	_check(FileAccess.file_exists(old_dir.path_join("save.json")), "pasta antiga fica intacta")
+	_write(old_dir.path_join("save.json"), "{\"v\": 2}")
+	_check(SM.migrate_legacy_dir(old_dir, new_dir) == 0, "não copia de novo se a nova já tem save")
+	_check(FileAccess.get_file_as_string(new_dir.path_join("save.json")) == "{\"v\": 1}", "nunca sobrescreve a pasta nova")
+	_check(SM.migrate_legacy_dir(base.path_join("nao_existe"), base.path_join("outra")) == 0, "sem pasta antiga não faz nada")
+	_check(not DirAccess.dir_exists_absolute(base.path_join("outra")), "sem pasta antiga não cria a nova")
+	_rm_tree(base)
+
+
+func _write(path: String, text: String) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(text)
+	f.close()
+
+
+func _rm_tree(dir: String) -> void:
+	if not DirAccess.dir_exists_absolute(dir):
+		return
+	for sub in DirAccess.get_directories_at(dir):
+		_rm_tree(dir.path_join(sub))
+	for f in DirAccess.get_files_at(dir):
+		DirAccess.remove_absolute(dir.path_join(f))
+	DirAccess.remove_absolute(dir)
 
 
 func _test_save_roundtrip_and_migration() -> void:
