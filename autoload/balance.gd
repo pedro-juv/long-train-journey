@@ -16,7 +16,7 @@ var initial_stock: float = 20.0
 
 ## Carvão por clique = (coal_per_click + produção * click_production_fraction)
 ##                     * multiplicador das pás.
-## A parte proporcional mantém o clique útil o jogo todo (estilo Clicker Heroes).
+## A parte proporcional mantém o clique útil o jogo todo.
 var coal_per_click: float = 1.0
 
 ## Fração da produção POR SEGUNDO que cada clique rende (0.02 = 2%).
