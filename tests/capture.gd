@@ -110,6 +110,22 @@ func _ready() -> void:
 	print("capturado: notas")
 	_main.get_node("PatchNotes").close()
 	_main.get_node("OptionsMenu").close()
+	# caixa de fala da história (conversa de teste, silhuetas provisórias)
+	var story: StoryPlayer = _main.get_node("StoryPlayer")
+	story.play(StoryPlayer.demo_moment(), StoryPlayer.demo_characters())
+	for i in 20:
+		await get_tree().process_frame
+	story.view().complete()
+	for i in 10:
+		await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(out.path_join("fala_narrador.png"))
+	story.advance()
+	story.view().complete()
+	for i in 10:
+		await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(out.path_join("fala_personagem.png"))
+	print("capturado: fala")
+	story.finish()
 	remove_child(_main)
 	_main.free()   # sem salvar por cima do save devolvido
 	_restore_user_files("capture")

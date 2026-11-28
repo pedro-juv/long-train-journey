@@ -520,6 +520,65 @@ func _run() -> void:
 	DirAccess.remove_absolute(link)
 	DesktopShortcut.force_supported = false
 
+	# --- 8. História: caixa de fala (o jogo não pausa) ---------------------------
+	print("História: caixa de fala")
+	PatchNotes.mark_seen()
+	await _open_game()
+	g = _game()
+	var story: StoryPlayer = _main.get_node("StoryPlayer")
+	var dv := story.view()
+	_check(not story.is_playing and not dv.visible, "sem conversa: caixa escondida")
+	_check(story.layer > _hud().layer and story.layer < _menu().layer, "caixa acima da HUD e abaixo do menu ESC")
+	g.state.train.current_speed = g.state.cruise_speed()
+	var dist0: float = g.state.train.distance_m
+	var stock0: float = g.state.stock.amount
+	var started := [""]
+	var on_start := func(id: String): started[0] = id
+	EventBus.story_started.connect(on_start)
+	story.play(StoryPlayer.demo_moment(), StoryPlayer.demo_characters())
+	_check(story.is_playing and dv.visible and started[0] == "teste", "conversa abre e avisa o início")
+	_check(not get_tree().paused, "o jogo não pausa durante a fala")
+	_check(dv.is_revealing() and dv.get_node("Box/Text").visible_characters == 0, "texto começa a aparecer letra por letra")
+	_check(not dv.get_node("Box/NamePlate").visible, "narrador: sem plaquinha de nome")
+	for i in 30:
+		await get_tree().process_frame
+	_check(g.state.train.distance_m > dist0, "o trem continua andando com a fala aberta")
+	var stoke0: float = g.state.stoke
+	stock0 = g.state.stock.amount
+	await _press_key(KEY_SPACE)
+	_check(story.line_index == 0 and not dv.is_revealing(), "1º Espaço completa a frase")
+	_check(g.state.stoke <= stoke0 and g.state.stock.amount - stock0 < g.state.click_value(), "Espaço na fala não atiça a caldeira")
+	await _press_key(KEY_SPACE)
+	_check(story.line_index == 1 and dv.get_node("Box/NamePlate").visible, "2º Espaço passa para a fala do Personagem A, com o nome")
+	var r0 := dv.portrait_rect(0)
+	var r1 := dv.portrait_rect(1)
+	_check(r0.end.y == dv.size.y and r0.get_center().x < r1.get_center().x, "retratos presos embaixo, A à esquerda e B à direita")
+	dv.complete()
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	click.position = Vector2(640, 300)
+	dv._gui_input(click)
+	_check(story.line_index == 2, "clique na tela avança a fala")
+	var finished := [""]
+	var on_finish := func(id: String): finished[0] = id
+	EventBus.story_finished.connect(on_finish)
+	dv.get_node("Box/SkipButton").pressed.emit()
+	_check(not story.is_playing and not dv.visible and finished[0] == "teste", "Pular encerra a conversa e avisa o fim")
+	EventBus.story_started.disconnect(on_start)
+	EventBus.story_finished.disconnect(on_finish)
+	# com as notas da versão abertas, a conversa espera
+	var pn2: PatchNotes = _main.get_node("PatchNotes")
+	pn2.open()
+	story.play(StoryPlayer.demo_moment(), StoryPlayer.demo_characters())
+	await get_tree().process_frame
+	_check(not story.is_playing, "com as notas da versão abertas, a conversa espera")
+	pn2.close()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(story.is_playing, "fechou as notas: a conversa começa")
+	story.finish()
+
 	# Restaura o save original do jogador.
 	if had_save:
 		DirAccess.copy_absolute(ProjectSettings.globalize_path(BACKUP_PATH), ProjectSettings.globalize_path(SAVE_PATH))

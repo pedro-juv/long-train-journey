@@ -66,3 +66,9 @@ signal game_loaded()
 
 ## O atalho de teclado de "Atiçar a caldeira" mudou (menu de opções).
 signal hotkeys_changed()
+
+## Uma conversa da história abriu na caixa de fala (o jogo continua rodando).
+signal story_started(moment_id: String)
+
+## A conversa da história terminou (fim ou "Pular").
+signal story_finished(moment_id: String)
