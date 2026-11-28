@@ -42,6 +42,18 @@ func _open_game() -> void:
 		await get_tree().process_frame
 
 
+## Abre o jogo usando outro arquivo de história (o story.json real fica intacto).
+func _open_game_with_story(path: String) -> void:
+	if _main:
+		remove_child(_main)
+		_main.free()
+	_main = load("res://scenes/main.tscn").instantiate()
+	_main.get_node("StoryDirector").story_path = path
+	add_child(_main)
+	for i in 4:
+		await get_tree().process_frame
+
+
 func _hud() -> Node:
 	return _main.get_node("HUD")
 
@@ -232,7 +244,7 @@ func _run() -> void:
 	print("Save")
 	g.save_now()
 	var saved: Dictionary = SaveManager.load_game()
-	_check(int(saved.get("save_version", 0)) == 6 and saved.has("saved_at") and saved.has("components") and saved.has("stop_at_stations"), "save v6 com horário, componentes e preferência de parada")
+	_check(int(saved.get("save_version", 0)) == 7 and saved.has("saved_at") and saved.has("components") and saved.has("stop_at_stations") and saved.has("story_seen"), "save v7 com horário, componentes, preferência de parada e história")
 	_check(int(saved["producers"]["carvoaria"]) == 4, "save guarda os níveis")
 
 	print("Aba Trem")
@@ -578,6 +590,71 @@ func _run() -> void:
 	await get_tree().process_frame
 	_check(story.is_playing, "fechou as notas: a conversa começa")
 	story.finish()
+
+	# --- 9. História: momentos da viagem -----------------------------------------
+	print("História: momentos da viagem")
+	var route: StationTracker = _game().state.route
+	var seg0 := route.target_distance(2)
+	var seg1 := route.target_distance(3)
+	var at := func(pct: float) -> float: return seg0 + (seg1 - seg0) * pct / 100.0
+	var one_line := [{"speaker": "", "text": "fala de teste", "portraits": []}]
+	var sd := StoryData.new()
+	for mo in [["comeco", {"type": "start"}], ["chega2", {"type": "arrive", "station": 2}], ["sai2", {"type": "depart", "station": 2}],
+			["chega4", {"type": "arrive", "station": 4}], ["sai4", {"type": "depart", "station": 4}],
+			["p05", {"type": "point", "station": 3, "percent": 5.0}], ["p40", {"type": "point", "station": 3, "percent": 40.0}],
+			["p90", {"type": "point", "station": 3, "percent": 90.0}]]:
+		sd.moments.append({"id": mo[0], "trigger": mo[1], "lines": one_line})
+	var story_file := "user://teste_historia.json"
+	sd.save_file(story_file)
+	# save no trecho até a 4ª estação: conferido até 10%, trem em 60% (andou com o jogo fechado)
+	var sv: Dictionary = _game().state.to_save(Time.get_unix_time_from_system())
+	sv["distance_m"] = at.call(60.0)
+	sv["story_distance"] = at.call(10.0)
+	sv["story_seen"] = []
+	sv["waiting_departure"] = false
+	sv["maintenance_left"] = 0.0
+	_write_save(sv)
+	PatchNotes.mark_seen()
+	await _open_game_with_story(story_file)
+	g = _game()
+	story = _main.get_node("StoryPlayer")
+	_check(story.is_playing and story.moment_id == "p40", "ponto passado com o jogo fechado aparece ao voltar (%s)" % story.moment_id)
+	_check(not ("p05" in g.state.story_seen) and not ("comeco" in g.state.story_seen), "ponto para trás do conferido e início do jogo não tocam")
+	story.finish()
+	g.state.train.distance_m = at.call(95.0)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(story.is_playing and story.moment_id == "p90", "trem passa do ponto do trecho: a fala abre (%s)" % story.moment_id)
+	story.finish()
+	EventBus.station_reached.emit(2, route.station_name(2))
+	_check(story.moment_id == "chega2", "chegada na estação (%s)" % story.moment_id)
+	story.finish()
+	EventBus.station_departed.emit()
+	_check(story.moment_id == "sai2", "partida da estação (%s)" % story.moment_id)
+	story.finish()
+	EventBus.station_departed.emit()
+	_check(not story.is_playing, "momento já visto não repete")
+	var keep_stop: bool = g.state.stop_at_stations
+	g.state.stop_at_stations = false
+	EventBus.station_reached.emit(4, route.station_name(4))
+	_check(story.moment_id == "chega4", "sem parar nas estações: chegada primeiro (%s)" % story.moment_id)
+	story.finish()
+	_check(story.moment_id == "sai4", "e logo depois a partida, na fila (%s)" % story.moment_id)
+	story.finish()
+	g.state.stop_at_stations = keep_stop
+	var seen_saved: Array = g.state.to_save(0.0)["story_seen"]
+	_check(seen_saved.size() == 6 and "p40" in seen_saved and "sai4" in seen_saved, "momentos vistos vão para o save (%s)" % [seen_saved])
+	g.save_now()
+	await _open_game_with_story(story_file)
+	_check(not _main.get_node("StoryPlayer").is_playing, "reabrindo o jogo nada repete")
+	_game().reset_game()
+	for i in 3:
+		await get_tree().process_frame
+	_check(_main.get_node("StoryPlayer").moment_id == "comeco", "partida nova: toca o início do jogo")
+	_main.get_node("StoryPlayer").finish()
+	for f in [story_file, story_file + ".bak"]:
+		if FileAccess.file_exists(f):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(f))
 
 	# Restaura o save original do jogador.
 	if had_save:

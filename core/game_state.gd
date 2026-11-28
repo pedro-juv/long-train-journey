@@ -6,7 +6,7 @@ extends RefCounted
 ## jogo quanto nos testes automatizados. Não emite sinais: devolve o que
 ## aconteceu e o GameController repassa para a interface pelo EventBus.
 
-const SAVE_VERSION := 6
+const SAVE_VERSION := 7
 ## Trechos da rota até o save v5 (v0.8.1). No v6 os trechos mudaram (curva
 ## x1,6): saves antigos têm a distância convertida para a mesma posição
 ## relativa dentro do mesmo trecho.
@@ -43,6 +43,10 @@ var station_stop_left: float = 0.0
 var auto_depart: bool = false
 ## Parado na estação esperando o jogador mandar partir.
 var waiting_departure: bool = false
+## História: ids dos momentos de fala já vistos nesta partida.
+var story_seen: Array[String] = []
+## História: até que distância os pontos do trecho já foram conferidos.
+var story_distance: float = 0.0
 ## Quantas estações o jogador já alcançou na viagem mais longa (salvo; um
 ## futuro reset volta o trem, mas não esquece as estações conhecidas).
 var best_station_count: int = 0
@@ -524,10 +528,12 @@ func to_save(saved_at_unix: float) -> Dictionary:
 		"components": comps,
 		"maintenance_left": maintenance.stop_left,
 		"maintenance_component": maintenance.stop_component_id,
+		"story_seen": story_seen.duplicate(),
+		"story_distance": story_distance,
 	}
 
 
-## Carrega um save (v1 a v6). Saves sem componentes começam com tudo a 100%. As estações alcançadas são recalculadas
+## Carrega um save (v1 a v7). Saves sem componentes começam com tudo a 100%. As estações alcançadas são recalculadas
 ## pela distância, sem disparar eventos.
 func load_save(data: Dictionary) -> void:
 	var version := int(data.get("save_version", 1))
@@ -564,6 +570,13 @@ func load_save(data: Dictionary) -> void:
 	waiting_departure = bool(data.get("waiting_departure", false)) and route.reached_count > 0 and not route.is_complete()
 	if waiting_departure:
 		train.hold(TrainMovement.State.AT_STATION, 0.0)
+	# História: momentos vistos. Saves antigos não conferem pontos para trás.
+	story_seen.clear()
+	for id in data.get("story_seen", []):
+		story_seen.append(str(id))
+	story_distance = train.distance_m
+	if version >= 7:
+		story_distance = clampf(float(data.get("story_distance", train.distance_m)), 0.0, train.distance_m)
 
 	if version >= 4:
 		var saved: Dictionary = data.get("components", {})

@@ -34,6 +34,7 @@ func _initialize() -> void:
 	_test_save_roundtrip_and_migration()
 	_test_legacy_dir_migration()
 	_test_number_format()
+	_test_story()
 	_test_simulation()
 	if not OS.has_environment("SKIP_LONG"):   # rota longa leva alguns minutos
 		_test_long_route()
@@ -736,6 +737,74 @@ func _test_number_format() -> void:
 	for e in range(0, 40):
 		longest = maxi(longest, NumFormat.amount(9.99999 * pow(10.0, e)).length())
 	_check(longest <= 10, "nenhum número passa de 10 caracteres (máx %d)" % longest)
+
+
+func _test_story() -> void:
+	print("História: dados, gatilhos e save v7")
+	var raw := {"format": 1,
+		"characters": {"a": {"name": "A", "color": "#ff8800"}, "": {"name": "sem id"}, "b": "lixo"},
+		"moments": [
+			{"id": "chega2", "trigger": {"type": "arrive", "station": 2}, "lines": [{"speaker": "a", "text": "oi",
+				"portraits": [{"character": "a", "scale": 99.0}, {"character": "a"}, {"character": "a"}, {"character": "a"}, {"expression": "x"}]}]},
+			{"id": "vazio", "trigger": {"type": "arrive", "station": 2}, "lines": []},
+			{"id": "sai2", "trigger": {"type": "depart", "station": 2}, "lines": [{"text": "tchau"}]},
+			{"id": "p_fim", "trigger": {"type": "point", "station": 3, "percent": 80.0}, "lines": [{"text": "b"}]},
+			{"id": "p_ini", "trigger": {"type": "point", "station": 3, "percent": 25.0}, "lines": [{"text": "a"}]},
+			{"id": "p_zero", "trigger": {"type": "point", "station": 0, "percent": 0.0}, "lines": [{"text": "c"}]},
+			{"id": "comeco", "trigger": {"type": "start"}, "lines": [{"text": "início"}]},
+			{"id": "ruim", "trigger": {"type": "voar"}, "lines": [{"text": "x"}]},
+			{"trigger": {"type": "start"}, "lines": [{"text": "sem id"}]},
+		]}
+	var d := StoryData.new()
+	d.from_dict(raw)
+	_check(d.characters.size() == 1 and d.characters["a"]["name"] == "A", "personagens fora do formato são descartados")
+	_check(d.moments.size() == 7 and d.find("ruim").is_empty(), "momentos sem id ou com gatilho desconhecido são descartados (%d)" % d.moments.size())
+	var ps: Array = d.find("chega2")["lines"][0]["portraits"]
+	_check(ps.size() == StoryData.MAX_PORTRAITS and ps[0]["scale"] == 4.0 and ps[1]["expression"] == "normal", "até 3 retratos, tamanho limitado, expressão padrão")
+	_check(d.find("p_zero")["trigger"]["percent"] == StoryData.MIN_PERCENT, "ponto em 0 por cento vira o mínimo (%.1f)" % d.find("p_zero")["trigger"]["percent"])
+	var arrive := d.moments_for("arrive", 2, [])
+	_check(arrive.size() == 1 and arrive[0]["id"] == "chega2", "chegada na estação 2 (momento sem falas não conta)")
+	_check(d.moments_for("arrive", 2, ["chega2"]).is_empty() and d.moments_for("arrive", 1, []).is_empty(), "momento visto ou de outra estação não toca")
+	_check(d.moments_for("depart", 2, []).size() == 1 and d.moments_for("start", -1, []).size() == 1, "partida e início")
+	var s := _new_state()
+	var r := s.route
+	var seg_a := r.target_distance(2)
+	var seg_b := r.target_distance(3)
+	_check(is_equal_approx(StoryData.point_distance({"station": 3, "percent": 25.0}, r), seg_a + (seg_b - seg_a) * 0.25), "ponto do trecho: 25% do caminho até a estação 3")
+	_check(is_equal_approx(StoryData.point_distance({"station": 0, "percent": 50.0}, r), r.target_distance(0) * 0.5), "ponto no 1º trecho começa do zero")
+	_check(StoryData.point_distance({"station": 99, "percent": 50.0}, r) == INF, "estação que não existe: nunca toca")
+	var between := d.points_between(r, seg_a, seg_b, [])
+	_check(between.size() == 2 and between[0]["id"] == "p_ini" and between[1]["id"] == "p_fim", "pontos passados de uma vez tocam em ordem de distância")
+	_check(d.points_between(r, seg_a + (seg_b - seg_a) * 0.25, seg_b, []).size() == 1, "ponto exatamente onde já foi conferido não repete")
+	_check(is_equal_approx(d.next_point_after(r, seg_a, []), seg_a + (seg_b - seg_a) * 0.25) and is_equal_approx(d.next_point_after(r, seg_a, ["p_ini"]), seg_a + (seg_b - seg_a) * 0.8), "próximo ponto pendente")
+	_check(d.next_point_after(r, seg_b, []) == INF, "sem pontos à frente: INF")
+	_check(StoryData.describe({"type": "arrive", "station": 0}, r) == "Chegada: %s" % r.station_name(0) and StoryData.describe({"type": "point", "station": 3, "percent": 25.0}, r) == "25.0% até " + r.station_name(3), "descrição do gatilho (%s)" % StoryData.describe({"type": "point", "station": 3, "percent": 25.0}, r))
+	# arquivo: grava, lê igual, guarda cópia .bak
+	var path := "user://teste_story.json"
+	_check(d.save_file(path) == OK and d.save_file(path) == OK, "grava o arquivo")
+	var back := StoryData.load_file(path)
+	_check(JSON.stringify(back.to_dict()) == JSON.stringify(d.to_dict()), "lê de volta igual")
+	_check(FileAccess.file_exists(path + ".bak"), "guarda a versão anterior em .bak")
+	for f in [path, path + ".bak"]:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(f))
+	_check(StoryData.load_file("user://nao_existe.json").moments.is_empty(), "sem arquivo: história vazia")
+	var empty := StoryData.load_file()
+	_check(empty.moments.is_empty() and empty.characters.is_empty(), "story.json do projeto começa vazio")
+	# save v7
+	s.train.distance_m = 5000.0
+	s.route.update(5000.0)
+	s.story_seen.append("chega2")
+	s.story_distance = 4800.0
+	var l := _new_state()
+	l.load_save(JSON.parse_string(JSON.stringify(s.to_save(1000.0))))
+	_check(l.story_seen == ["chega2"] and is_equal_approx(l.story_distance, 4800.0), "save v7 guarda os momentos vistos e a distância conferida")
+	var old := s.to_save(1000.0)
+	old["save_version"] = 6
+	old.erase("story_seen")
+	old.erase("story_distance")
+	var o := _new_state()
+	o.load_save(old)
+	_check(o.story_seen.is_empty() and is_equal_approx(o.story_distance, 5000.0), "save v6: nada visto e pontos para trás não tocam")
 
 
 func _test_simulation() -> void:

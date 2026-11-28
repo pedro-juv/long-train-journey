@@ -17,3 +17,6 @@ __pycache__/
 
 # Gerado pelo jogar-web.ps1
 build_info.txt
+
+# Cópia de segurança do editor de história
+story/*.bak
