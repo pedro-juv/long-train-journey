@@ -85,8 +85,16 @@ func _run() -> void:
 		await get_tree().create_timer(0.25).timeout
 	_check(float(g.state.train.distance_m) > dist, "trem andando")
 	var img := get_viewport().get_texture().get_image()
-	var px := img.get_pixel(int(img.get_width() * 0.3), 30)
-	_check(px.a < 0.01, "céu transparente (alfa %.2f)" % px.a)
+	# céu à esquerda da fumaça (y = 30, depois da alça de redimensionar):
+	# quase todo transparente. Mede vários pontos, porque partículas do clima
+	# (pontinhos) passam por ali de vez em quando.
+	var clear := 0
+	var total := 0
+	for x in range(40, int(img.get_width() * 0.4), 6):
+		total += 1
+		if img.get_pixel(x, 30).a < 0.01:
+			clear += 1
+	_check(float(clear) / total >= 0.8, "céu transparente (%d de %d pontos)" % [clear, total])
 	_check(img.get_pixel(int(img.get_width() * 0.8), int(img.get_height() * 0.6)).a > 0.9, "trem opaco")
 	_check(win.mouse_passthrough_polygon.size() == 6, "área de clique só no trem, na barra e na alça")
 	_shot(out, "flutuante.png")
@@ -105,8 +113,16 @@ func _run() -> void:
 	win.size = FloatMode.WINDOW_SIZE
 	win.position = DisplayServer.screen_get_usable_rect(win.current_screen).end - FloatMode.WINDOW_SIZE - Vector2i(12, 12)
 	await _frames(20)
+	for i in 60:   # o Windows às vezes demora a aplicar o tamanho novo
+		if win.size == FloatMode.WINDOW_SIZE:
+			break
+		await _frames(1)
 	fm.toggle_shop()
 	await _frames(40)
+	for i in 60:
+		if win.size.y == FloatMode.WINDOW_SIZE.y + FloatMode.SHOP_HEIGHT:
+			break
+		await _frames(1)
 	_check(win.size.y == FloatMode.WINDOW_SIZE.y + FloatMode.SHOP_HEIGHT, "janela cresce para a loja (%s em %s)" % [win.size, win.position])
 	_shot(out, "loja.png")
 	fm.toggle_shop()
