@@ -656,6 +656,100 @@ func _run() -> void:
 		if FileAccess.file_exists(f):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(f))
 
+	# --- 10. Editor de história (F8) ---------------------------------------------
+	print("Editor de história")
+	var real_story := FileAccess.get_file_as_string(StoryData.DEFAULT_PATH)
+	var ed_file := "user://teste_editor.json"
+	StoryData.new().save_file(ed_file)
+	PatchNotes.mark_seen()
+	await _open_game_with_story(ed_file)
+	var ed: StoryEditor = _main.get_node_or_null("StoryEditor")
+	_check(ed != null and not ed.is_open, "abrindo pelo projeto o editor existe (fechado)")
+	await _press_key(KEY_F8)
+	_check(ed.is_open and ed.get_node("Root").visible, "F8 abre o editor")
+	ed.add_moment()
+	_check(ed.data.moments.size() == 1 and ed.moment_index == 0 and ed._lines().size() == 1, "+ Momento cria um momento com uma fala")
+	var cid := ed.add_character("João Cinza")
+	_check(cid == "joao_cinza" and ed.data.characters[cid]["name"] == "João Cinza", "personagem novo, pasta sem acento (%s)" % cid)
+	var cid2 := ed.add_character("João Cinza")
+	_check(cid2 == "joao_cinza_2", "nome repetido ganha número na pasta (%s)" % cid2)
+	ed._char_list.select(1)
+	ed._on_char_selected(1)
+	ed.delete_character()
+	_check(not ed.data.characters.has(cid2) and ed.data.characters.has(cid), "apagar personagem")
+	var text_edit: TextEdit = ed.get_node("Root/LineText")
+	text_edit.text = "Primeira fala"
+	text_edit.text_changed.emit()
+	_check(ed._line()["text"] == "Primeira fala" and ed.dirty, "escrever na caixa muda a fala")
+	ed._speaker_option.select(1)
+	ed._on_speaker_selected(1)
+	_check(ed._line()["speaker"] == cid and ed._view.get_node("Box/NamePlate").visible, "escolhe quem fala (plaquinha aparece)")
+	ed.add_portrait(cid)
+	var p0: Dictionary = ed._portraits()[0]
+	var c0 := ed._view.portrait_rect(0).get_center()
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = c0
+	ed._on_root_input(press)
+	var move := InputEventMouseMotion.new()
+	move.position = c0 + Vector2(100, -20)
+	ed._on_root_input(move)
+	var release: InputEventMouseButton = press.duplicate()
+	release.pressed = false
+	ed._on_root_input(release)
+	_check(is_equal_approx(float(p0["x"]), 430.0) and is_equal_approx(float(p0["y"]), 700.0), "arrastar move o retrato (%s, %s)" % [p0["x"], p0["y"]])
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel.pressed = true
+	wheel.position = ed._view.portrait_rect(0).get_center()
+	ed._on_root_input(wheel)
+	_check(float(p0["scale"]) > 1.0, "roda do mouse aumenta o retrato (%.2f)" % float(p0["scale"]))
+	ed.flip_portrait()
+	_check(bool(p0["flip"]), "espelhar o retrato")
+	ed.add_line()
+	_check(ed.line_index == 1 and ed._portraits().size() == 1 and ed._portraits()[0]["x"] == p0["x"] and ed._line()["text"] == "", "nova fala mantém os retratos onde estavam")
+	ed._portraits()[0]["x"] = 900.0
+	_check(is_equal_approx(float(p0["x"]), 430.0), "mexer na fala 2 não muda a fala 1")
+	ed.go_line(-1)
+	_check(ed.line_index == 0 and text_edit.text == "Primeira fala", "volta para a fala anterior com o texto dela")
+	ed._type_option.select(3)
+	ed._on_type_selected(3)
+	ed._station_option.select(4)
+	ed._on_station_selected(4)
+	ed._percent.value = 30.0
+	var trig: Dictionary = ed._moment()["trigger"]
+	_check(trig["type"] == "point" and trig["station"] == 4 and is_equal_approx(float(trig["percent"]), 30.0), "ponto do trecho: 30 por cento até a 5ª estação")
+	ed.use_train_position()
+	trig = ed._moment()["trigger"]
+	_check(trig["type"] == "point" and trig["station"] == _game().state.route.reached_count, "usar a posição atual do trem")
+	var sp: StoryPlayer = _main.get_node("StoryPlayer")
+	sp.play(StoryPlayer.demo_moment(), StoryPlayer.demo_characters())
+	_check(not sp.is_playing, "com o editor aberto as conversas do jogo esperam")
+	_check(ed.save() == OK and not ed.dirty, "salvar")
+	var saved_story := StoryData.load_file(ed_file)
+	_check(saved_story.moments.size() == 1 and (saved_story.moments[0]["lines"] as Array).size() == 2 and saved_story.characters.has(cid), "o arquivo salvo tem o momento, as 2 falas e o personagem")
+	_check(FileAccess.get_file_as_string(StoryData.DEFAULT_PATH) == real_story, "o story.json do projeto não foi tocado pelo teste")
+	await _press_key(KEY_ESCAPE)
+	_check(not ed.is_open and not _menu().is_open, "ESC fecha o editor sem abrir o menu")
+	_check(sp.is_playing and sp.moment_id == "teste", "fechou o editor: a conversa que esperava começa")
+	sp.finish()
+	await _press_key(KEY_F8)
+	ed.test_moment()
+	_check(not ed.is_open and sp.is_playing and sp.moment_id == ed.data.moments[0]["id"], "Testar toca o momento")
+	sp.finish()
+	_check(ed.is_open, "fim do teste: volta ao editor")
+	_check(not (ed.data.moments[0]["id"] in _game().state.story_seen), "testar não marca o momento como visto")
+	await _press_key(KEY_F8)
+	_check(not ed.is_open, "F8 fecha o editor")
+	StoryEditor.simulate_export = true
+	await _open_game()
+	_check(_main.get_node_or_null("StoryEditor") == null, "no jogo exportado o editor não existe")
+	StoryEditor.simulate_export = false
+	for f in [ed_file, ed_file + ".bak"]:
+		if FileAccess.file_exists(f):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(f))
+
 	# Restaura o save original do jogador.
 	if had_save:
 		DirAccess.copy_absolute(ProjectSettings.globalize_path(BACKUP_PATH), ProjectSettings.globalize_path(SAVE_PATH))

@@ -12,6 +12,8 @@ extends CanvasLayer
 @export var notes_path: NodePath = NodePath("../PatchNotes")
 
 var is_playing: bool = false
+## Segura as conversas (editor de história aberto).
+var hold: bool = false
 var moment_id: String = ""
 var line_index: int = 0
 
@@ -73,7 +75,19 @@ func finish() -> void:
 	_try_start()
 
 
+## Editor aberto: esconde a conversa e não começa outra até soltar.
+func set_hold(on: bool) -> void:
+	hold = on
+	if is_playing:
+		var float_mode := get_node_or_null(float_path)
+		_view.visible = not on and not (float_mode and float_mode.active)
+	if not on:
+		_try_start()
+
+
 func _can_show() -> bool:
+	if hold:
+		return false
 	var float_mode := get_node_or_null(float_path)
 	if float_mode and float_mode.active:
 		return false
@@ -108,18 +122,13 @@ func _process(_delta: float) -> void:
 
 func _on_float_changed(active: bool) -> void:
 	if is_playing:
-		_view.visible = not active
+		_view.visible = not active and not hold
 	elif not active:
 		_try_start()
 
 
 func _input(event: InputEvent) -> void:
 	var key := event as InputEventKey
-	# PROVISÓRIO (etapa 1): F8 toca uma conversa de teste. O editor da etapa 3 substitui.
-	if key and key.pressed and not key.echo and key.keycode == KEY_F8 and OS.has_feature("editor") and not is_playing:
-		play(demo_moment(), demo_characters())
-		get_viewport().set_input_as_handled()
-		return
 	if not is_playing or not _view.visible or key == null:
 		return
 	if event.is_action_pressed("toggle_options"):
@@ -131,7 +140,7 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-# --- PROVISÓRIO (etapa 1): conversa de teste, sem personagens definitivos ---
+# --- Conversa de exemplo para os testes e capturas (sem personagens definitivos) ---
 
 static func demo_characters() -> Dictionary:
 	return {
@@ -148,5 +157,5 @@ static func demo_moment() -> Dictionary:
 	return {"id": "teste", "lines": [
 		{"speaker": "", "text": "Texto de teste do narrador. A caixa é meio transparente e o trem continua andando atrás dela.", "portraits": both},
 		{"speaker": "teste_a", "text": "Fala de teste do Personagem A. Clique, Espaço ou Enter para avançar; o primeiro toque completa a frase.", "portraits": both},
-		{"speaker": "teste_b", "text": "Fala de teste do Personagem B. Quem não está falando fica mais escuro. No editor (F8, etapa 3) dá para arrastar os retratos.", "portraits": both},
+		{"speaker": "teste_b", "text": "Fala de teste do Personagem B. Quem não está falando fica mais escuro. No editor (F8) dá para arrastar os retratos.", "portraits": both},
 	]}

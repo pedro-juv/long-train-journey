@@ -1,4 +1,4 @@
-[gd_scene load_steps=11 format=3 uid="uid://c3main0prototipo"]
+[gd_scene load_steps=12 format=3 uid="uid://c3main0prototipo"]
 
 [ext_resource type="Script" path="res://game/game_controller.gd" id="1_game"]
 [ext_resource type="PackedScene" path="res://scenes/train_view.tscn" id="2_train"]
@@ -10,6 +10,7 @@
 [ext_resource type="Script" path="res://scenes/desktop_shortcut.gd" id="8_shortcut"]
 [ext_resource type="Script" path="res://scenes/story/story_player.gd" id="9_story"]
 [ext_resource type="Script" path="res://scenes/story/story_director.gd" id="10_director"]
+[ext_resource type="Script" path="res://scenes/story/story_editor.gd" id="11_editor"]
 
 [node name="Main" type="Node"]
 
@@ -43,3 +44,6 @@ script = ExtResource("7_notes")
 
 [node name="DesktopShortcut" type="CanvasLayer" parent="."]
 script = ExtResource("8_shortcut")
+
+[node name="StoryEditor" type="CanvasLayer" parent="."]
+script = ExtResource("11_editor")

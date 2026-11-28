@@ -126,6 +126,22 @@ func _ready() -> void:
 	get_viewport().get_texture().get_image().save_png(out.path_join("fala_personagem.png"))
 	print("capturado: fala")
 	story.finish()
+	# editor de história (F8), só na memória: nada é salvo
+	var ed: StoryEditor = _main.get_node("StoryEditor")
+	ed.open()
+	ed.add_moment()
+	var cid := ed.add_character("Personagem A")
+	ed._speaker_option.select(1)
+	ed._on_speaker_selected(1)
+	ed.add_portrait(cid)
+	var t: TextEdit = ed.get_node("Root/LineText")
+	t.text = "Escrevendo a fala direto na caixa..."
+	t.text_changed.emit()
+	for i in 20:
+		await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(out.path_join("editor.png"))
+	print("capturado: editor")
+	ed.close()
 	remove_child(_main)
 	_main.free()   # sem salvar por cima do save devolvido
 	_restore_user_files("capture")
