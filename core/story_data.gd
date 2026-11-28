@@ -2,7 +2,7 @@ class_name StoryData
 extends RefCounted
 ## História do jogo: personagens e momentos de fala (res://story/story.json).
 ## Só dados: quem decide quando tocar é o StoryDirector, quem mostra é o
-## StoryPlayer e quem edita é o editor de história (F8, só pelo projeto).
+## StoryPlayer e quem edita é o editor de história (F2, só pelo projeto).
 ##
 ## Formato:
 ##   {"format": 1,

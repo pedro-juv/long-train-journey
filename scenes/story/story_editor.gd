@@ -1,14 +1,17 @@
 class_name StoryEditor
 extends CanvasLayer
-## Editor de história (F8), por cima do jogo rodando. Só existe quando o jogo é
+## Editor de história (F2), por cima do jogo rodando. Só existe quando o jogo é
 ## aberto pela pasta do projeto (o .exe e a versão web não têm o editor).
 ##
 ## - Painel da esquerda: momentos (quando a conversa acontece) e personagens.
 ## - Barra de cima: falas, quem fala, retratos, expressão, testar e salvar.
 ## - A caixa de fala é a do jogo: clique nela e escreva.
 ## - Retratos: arraste para mover, roda do mouse muda o tamanho.
-## - Ctrl+S salva em story/story.json; F8 ou ESC fecha (o que não foi salvo
+## - Ctrl+S salva em story/story.json; F2 ou ESC fecha (o que não foi salvo
 ##   continua valendo até fechar o jogo).
+
+## Tecla que abre e fecha o editor (o F8 é o "Parar" do Godot).
+const TOGGLE_KEY := KEY_F2
 
 ## Testes: finge que é o jogo exportado (sem editor).
 static var simulate_export := false
@@ -159,7 +162,7 @@ func _input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo:
 		return
-	if key.keycode == KEY_F8:
+	if key.keycode == TOGGLE_KEY:
 		toggle()
 		get_viewport().set_input_as_handled()
 	elif is_open and key.keycode == KEY_ESCAPE:
@@ -929,7 +932,7 @@ func _build_top() -> void:
 	_line_tools.append_array([add_label, _add_char_option, add_btn])
 	_portrait_tools.append_array([rm, flip, expr_label, _expr_option])
 
-	var hint := _label("Arraste os retratos · roda do mouse muda o tamanho · F8 ou ESC fecha", 12, HudSkin.CREAM_DARK)
+	var hint := _label("Arraste os retratos · roda do mouse muda o tamanho · F2 ou ESC fecha", 12, HudSkin.CREAM_DARK)
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_status = _label("", 13)
 	var test := _button("Testar momento", test_moment)

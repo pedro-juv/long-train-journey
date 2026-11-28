@@ -157,5 +157,5 @@ static func demo_moment() -> Dictionary:
 	return {"id": "teste", "lines": [
 		{"speaker": "", "text": "Texto de teste do narrador. A caixa é meio transparente e o trem continua andando atrás dela.", "portraits": both},
 		{"speaker": "teste_a", "text": "Fala de teste do Personagem A. Clique, Espaço ou Enter para avançar; o primeiro toque completa a frase.", "portraits": both},
-		{"speaker": "teste_b", "text": "Fala de teste do Personagem B. Quem não está falando fica mais escuro. No editor (F8) dá para arrastar os retratos.", "portraits": both},
+		{"speaker": "teste_b", "text": "Fala de teste do Personagem B. Quem não está falando fica mais escuro. No editor (F2) dá para arrastar os retratos.", "portraits": both},
 	]}

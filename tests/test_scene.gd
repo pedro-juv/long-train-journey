@@ -656,7 +656,7 @@ func _run() -> void:
 		if FileAccess.file_exists(f):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(f))
 
-	# --- 10. Editor de história (F8) ---------------------------------------------
+	# --- 10. Editor de história (F2) ---------------------------------------------
 	print("Editor de história")
 	var real_story := FileAccess.get_file_as_string(StoryData.DEFAULT_PATH)
 	var ed_file := "user://teste_editor.json"
@@ -665,8 +665,8 @@ func _run() -> void:
 	await _open_game_with_story(ed_file)
 	var ed: StoryEditor = _main.get_node_or_null("StoryEditor")
 	_check(ed != null and not ed.is_open, "abrindo pelo projeto o editor existe (fechado)")
-	await _press_key(KEY_F8)
-	_check(ed.is_open and ed.get_node("Root").visible, "F8 abre o editor")
+	await _press_key(StoryEditor.TOGGLE_KEY)
+	_check(ed.is_open and ed.get_node("Root").visible, "F2 abre o editor")
 	ed.add_moment()
 	_check(ed.data.moments.size() == 1 and ed.moment_index == 0 and ed._lines().size() == 1, "+ Momento cria um momento com uma fala")
 	var cid := ed.add_character("João Cinza")
@@ -734,14 +734,14 @@ func _run() -> void:
 	_check(not ed.is_open and not _menu().is_open, "ESC fecha o editor sem abrir o menu")
 	_check(sp.is_playing and sp.moment_id == "teste", "fechou o editor: a conversa que esperava começa")
 	sp.finish()
-	await _press_key(KEY_F8)
+	await _press_key(StoryEditor.TOGGLE_KEY)
 	ed.test_moment()
 	_check(not ed.is_open and sp.is_playing and sp.moment_id == ed.data.moments[0]["id"], "Testar toca o momento")
 	sp.finish()
 	_check(ed.is_open, "fim do teste: volta ao editor")
 	_check(not (ed.data.moments[0]["id"] in _game().state.story_seen), "testar não marca o momento como visto")
-	await _press_key(KEY_F8)
-	_check(not ed.is_open, "F8 fecha o editor")
+	await _press_key(StoryEditor.TOGGLE_KEY)
+	_check(not ed.is_open, "F2 fecha o editor")
 	StoryEditor.simulate_export = true
 	await _open_game()
 	_check(_main.get_node_or_null("StoryEditor") == null, "no jogo exportado o editor não existe")

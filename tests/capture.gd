@@ -126,7 +126,7 @@ func _ready() -> void:
 	get_viewport().get_texture().get_image().save_png(out.path_join("fala_personagem.png"))
 	print("capturado: fala")
 	story.finish()
-	# editor de história (F8), só na memória: nada é salvo
+	# editor de história (F2), só na memória: nada é salvo
 	var ed: StoryEditor = _main.get_node("StoryEditor")
 	ed.open()
 	ed.add_moment()
