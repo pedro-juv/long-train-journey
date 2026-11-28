@@ -660,15 +660,53 @@ func _run() -> void:
 	print("Editor de história")
 	var real_story := FileAccess.get_file_as_string(StoryData.DEFAULT_PATH)
 	var ed_file := "user://teste_editor.json"
+	var img_dir := "user://teste_personagens"
+	var real_dir := StoryAssets.characters_dir
+	StoryAssets.characters_dir = img_dir   # as imagens do teste não vão para o projeto
 	StoryData.new().save_file(ed_file)
 	PatchNotes.mark_seen()
 	await _open_game_with_story(ed_file)
 	var ed: StoryEditor = _main.get_node_or_null("StoryEditor")
 	_check(ed != null and not ed.is_open, "abrindo pelo projeto o editor existe (fechado)")
 	await _press_key(StoryEditor.TOGGLE_KEY)
-	_check(ed.is_open and ed.get_node("Root").visible, "F2 abre o editor")
-	ed.add_moment()
-	_check(ed.data.moments.size() == 1 and ed.moment_index == 0 and ed._lines().size() == 1, "+ Momento cria um momento com uma fala")
+	_check(ed.is_open and ed.get_node("Root").visible and ed.tab == StoryEditor.Tab.WHEN, "F2 abre o editor na aba Quando")
+	_check(not _hud().visible, "com o editor aberto a HUD some")
+	for i in 3:
+		await get_tree().process_frame
+	# aba Quando: mapa da viagem
+	var map: RouteMap = ed.get_node("Root").find_child("RouteMap", true, false)
+	var map_click := InputEventMouseButton.new()
+	map_click.button_index = MOUSE_BUTTON_LEFT
+	map_click.pressed = true
+	map_click.position = Vector2(map.x_of(2, 0.4), RouteMap.TRACK_Y)
+	var map_unclick: InputEventMouseButton = map_click.duplicate()
+	map_unclick.pressed = false
+	map._gui_input(map_click)
+	map._gui_input(map_unclick)
+	var trig: Dictionary = ed._moment().get("trigger", {})
+	_check(ed.data.moments.size() == 1 and trig.get("type") == "point" and trig.get("station") == 2 and is_equal_approx(float(trig.get("percent", 0)), 40.0), "clicar na linha cria a conversa ali (%s)" % trig)
+	_check(ed.describe_long(ed._moment()).contains("40.0% do caminho entre"), "frase de quando aparece: " + ed.describe_long(ed._moment()))
+	var mp: Vector2 = map.marker_positions()[0]
+	map_click.position = mp
+	map._gui_input(map_click)
+	var drag := InputEventMouseMotion.new()
+	drag.position = Vector2(map.x_of(3, 0.25), mp.y)
+	map._gui_input(drag)
+	map_unclick.position = drag.position
+	map._gui_input(map_unclick)
+	trig = ed._moment()["trigger"]
+	_check(trig["station"] == 3 and is_equal_approx(float(trig["percent"]), 25.0), "arrastar o número muda o ponto (%s)" % trig)
+	ed.add_station_moment(4, "depart")
+	_check(ed.data.moments.size() == 2 and ed._moment()["trigger"] == {"type": "depart", "station": 4}, "conversa na saída de uma estação")
+	ed.add_moment_at_train()
+	trig = ed._moment()["trigger"]
+	_check(trig["type"] == "point" and trig["station"] == _game().state.route.reached_count, "conversa onde o trem está agora")
+	ed.delete_moment()
+	ed.select_moment(0)
+	_check(ed.data.moments.size() == 2 and ed.moment_index == 0 and ed._map.selected == 0, "apagar conversa e escolher outra")
+	# aba Personagens
+	ed.select_tab(StoryEditor.Tab.CHARACTERS)
+	_check(ed.get_node("Root/CharPage").visible and not ed.get_node("Root/WhenPage").visible, "aba Personagens")
 	var cid := ed.add_character("João Cinza")
 	_check(cid == "joao_cinza" and ed.data.characters[cid]["name"] == "João Cinza", "personagem novo, pasta sem acento (%s)" % cid)
 	var cid2 := ed.add_character("João Cinza")
@@ -677,7 +715,10 @@ func _run() -> void:
 	ed._on_char_selected(1)
 	ed.delete_character()
 	_check(not ed.data.characters.has(cid2) and ed.data.characters.has(cid), "apagar personagem")
+	# aba Falas
+	ed.select_tab(StoryEditor.Tab.LINES)
 	var text_edit: TextEdit = ed.get_node("Root/LineText")
+	_check(text_edit.visible and ed._view.visible and not ed.get_node("Root/CharPage").visible, "aba Falas mostra a caixa de fala")
 	text_edit.text = "Primeira fala"
 	text_edit.text_changed.emit()
 	_check(ed._line()["text"] == "Primeira fala" and ed.dirty, "escrever na caixa muda a fala")
@@ -713,35 +754,51 @@ func _run() -> void:
 	_check(is_equal_approx(float(p0["x"]), 430.0), "mexer na fala 2 não muda a fala 1")
 	ed.go_line(-1)
 	_check(ed.line_index == 0 and text_edit.text == "Primeira fala", "volta para a fala anterior com o texto dela")
-	ed._type_option.select(3)
-	ed._on_type_selected(3)
-	ed._station_option.select(4)
-	ed._on_station_selected(4)
-	ed._percent.value = 30.0
-	var trig: Dictionary = ed._moment()["trigger"]
-	_check(trig["type"] == "point" and trig["station"] == 4 and is_equal_approx(float(trig["percent"]), 30.0), "ponto do trecho: 30 por cento até a 5ª estação")
-	ed.use_train_position()
-	trig = ed._moment()["trigger"]
-	_check(trig["type"] == "point" and trig["station"] == _game().state.route.reached_count, "usar a posição atual do trem")
+	# imagens: escolher arquivo e arrastar para a janela
+	ed.select_tab(StoryEditor.Tab.CHARACTERS)
+	var test_img := Image.create(40, 1120, false, Image.FORMAT_RGBA8)
+	test_img.fill(Color(0.8, 0.3, 0.3))
+	var src := ProjectSettings.globalize_path("user://teste_retrato.png")
+	test_img.save_png(src)
+	var scale_before := float(p0["scale"])
+	_check(ed.import_image(cid, src) == OK and FileAccess.file_exists(StoryAssets.portrait_path(cid, "normal")), "escolher imagem copia para a pasta do personagem como normal.png")
+	var tex := StoryAssets.portrait_texture(cid, "normal")
+	_check(tex != null and tex.get_height() == 1120, "a imagem nova vira o retrato")
+	_check(is_equal_approx(float(p0["scale"]), snappedf(scale_before * 560.0 / 1120.0, 0.01)), "1ª imagem: o retrato fica do tamanho que a silhueta tinha (%.2f)" % float(p0["scale"]))
+	_check(ed.import_image(cid, src, "Feliz") == OK and StoryEditor.images_of(cid) == ["feliz", "normal"], "segunda imagem com nome de expressão")
+	_check(ed._expr_flow.get_child_count() >= 2 and ed._char_list.get_item_icon(0) != null, "miniaturas das imagens na aba Personagens")
+	ed._on_files_dropped(PackedStringArray([src]))
+	_check("teste_retrato" in StoryEditor.images_of(cid), "arrastar o arquivo para a janela também adiciona")
+	_check(ed.import_image(cid, ProjectSettings.globalize_path("user://nao_existe.txt")) != OK, "arquivo que não é imagem é recusado")
+	ed.select_tab(StoryEditor.Tab.LINES)
 	var sp: StoryPlayer = _main.get_node("StoryPlayer")
 	sp.play(StoryPlayer.demo_moment(), StoryPlayer.demo_characters())
 	_check(not sp.is_playing, "com o editor aberto as conversas do jogo esperam")
 	_check(ed.save() == OK and not ed.dirty, "salvar")
 	var saved_story := StoryData.load_file(ed_file)
-	_check(saved_story.moments.size() == 1 and (saved_story.moments[0]["lines"] as Array).size() == 2 and saved_story.characters.has(cid), "o arquivo salvo tem o momento, as 2 falas e o personagem")
+	_check(saved_story.moments.size() == 2 and (saved_story.moments[0]["lines"] as Array).size() == 2 and saved_story.characters.has(cid), "o arquivo salvo tem as conversas, as 2 falas e o personagem")
 	_check(FileAccess.get_file_as_string(StoryData.DEFAULT_PATH) == real_story, "o story.json do projeto não foi tocado pelo teste")
 	await _press_key(KEY_ESCAPE)
 	_check(not ed.is_open and not _menu().is_open, "ESC fecha o editor sem abrir o menu")
+	_check(_hud().visible, "fechou o editor: a HUD volta")
 	_check(sp.is_playing and sp.moment_id == "teste", "fechou o editor: a conversa que esperava começa")
 	sp.finish()
 	await _press_key(StoryEditor.TOGGLE_KEY)
 	ed.test_moment()
-	_check(not ed.is_open and sp.is_playing and sp.moment_id == ed.data.moments[0]["id"], "Testar toca o momento")
+	_check(not ed.is_open and sp.is_playing and sp.moment_id == ed.data.moments[0]["id"], "Testar toca a conversa")
 	sp.finish()
 	_check(ed.is_open, "fim do teste: volta ao editor")
-	_check(not (ed.data.moments[0]["id"] in _game().state.story_seen), "testar não marca o momento como visto")
+	_check(not (ed.data.moments[0]["id"] in _game().state.story_seen), "testar não marca a conversa como vista")
 	await _press_key(StoryEditor.TOGGLE_KEY)
 	_check(not ed.is_open, "F2 fecha o editor")
+	StoryAssets.characters_dir = real_dir
+	StoryAssets.clear_cache()
+	var gdir := ProjectSettings.globalize_path(img_dir.path_join(cid))
+	for f in DirAccess.get_files_at(gdir):
+		DirAccess.remove_absolute(gdir.path_join(f))
+	DirAccess.remove_absolute(gdir)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(img_dir))
+	DirAccess.remove_absolute(src)
 	StoryEditor.simulate_export = true
 	await _open_game()
 	_check(_main.get_node_or_null("StoryEditor") == null, "no jogo exportado o editor não existe")

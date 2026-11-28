@@ -4,7 +4,8 @@ extends RefCounted
 ## (de preferência PNG com fundo transparente). Sem imagem, a caixa de fala
 ## desenha uma silhueta provisória no lugar.
 
-const CHARACTERS_DIR := "res://story/characters"
+## Pasta das imagens (os testes trocam por uma pasta temporária em user://).
+static var characters_dir := "res://story/characters"
 const DEFAULT_EXPRESSION := "normal"
 
 static var _cache := {}
@@ -12,7 +13,7 @@ static var _cache := {}
 
 static func portrait_path(character_id: String, expression: String) -> String:
 	var expr := expression if expression != "" else DEFAULT_EXPRESSION
-	return CHARACTERS_DIR.path_join(character_id).path_join(expr + ".png")
+	return characters_dir.path_join(character_id).path_join(expr + ".png")
 
 
 ## Textura do retrato, ou null se a imagem ainda não existe.
@@ -23,12 +24,16 @@ static func portrait_texture(character_id: String, expression: String) -> Textur
 	if _cache.has(path):
 		return _cache[path]
 	var tex: Texture2D = null
-	if ResourceLoader.exists(path):
-		tex = load(path) as Texture2D
-	elif FileAccess.file_exists(path):   # imagem nova, o Godot ainda não importou
-		var img := Image.load_from_file(ProjectSettings.globalize_path(path))
+	var disk := ProjectSettings.globalize_path(path)
+	# Pelo projeto, lê o arquivo direto (imagem recém-escolhida no editor, que o
+	# Godot ainda não importou ou importou a versão antiga). No jogo exportado
+	# só existe a versão importada.
+	if OS.has_feature("editor") and FileAccess.file_exists(disk):
+		var img := Image.load_from_file(disk)
 		if img != null and not img.is_empty():
 			tex = ImageTexture.create_from_image(img)
+	if tex == null and ResourceLoader.exists(path):
+		tex = load(path) as Texture2D
 	_cache[path] = tex
 	return tex
 

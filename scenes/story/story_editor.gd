@@ -3,12 +3,17 @@ extends CanvasLayer
 ## Editor de história (F2), por cima do jogo rodando. Só existe quando o jogo é
 ## aberto pela pasta do projeto (o .exe e a versão web não têm o editor).
 ##
-## - Painel da esquerda: momentos (quando a conversa acontece) e personagens.
-## - Barra de cima: falas, quem fala, retratos, expressão, testar e salvar.
-## - A caixa de fala é a do jogo: clique nela e escreva.
-## - Retratos: arraste para mover, roda do mouse muda o tamanho.
-## - Ctrl+S salva em story/story.json; F2 ou ESC fecha (o que não foi salvo
-##   continua valendo até fechar o jogo).
+## Três abas, uma tarefa por vez:
+## 1. Quando: mapa da viagem. Clique na linha para criar uma conversa naquele
+##    ponto, arraste o marcador para mudar, clique numa estação para conversa na
+##    chegada ou na partida.
+## 2. Personagens: nome, cor e as imagens ("Escolher imagem" ou arrastar o
+##    arquivo do Explorer para a janela). A imagem é copiada para
+##    story/characters/<personagem>/<expressão>.png.
+## 3. Falas: a caixa de fala do jogo (clique e escreva) e os retratos (arraste
+##    para mover, roda do mouse muda o tamanho).
+## Ctrl+S salva em story/story.json; F2 ou ESC fecha (o que não foi salvo
+## continua valendo até fechar o jogo). Com o editor aberto a HUD some.
 
 ## Tecla que abre e fecha o editor (o F8 é o "Parar" do Godot).
 const TOGGLE_KEY := KEY_F2
@@ -20,13 +25,21 @@ static var simulate_export := false
 @export var player_path: NodePath = NodePath("../StoryPlayer")
 @export var game_path: NodePath = NodePath("../Game")
 @export var float_path: NodePath = NodePath("../FloatMode")
+@export var hud_path: NodePath = NodePath("../HUD")
 
-const PANEL_W := 300.0
+enum Tab { WHEN, CHARACTERS, LINES }
+const TAB_NAMES := ["1. Quando", "2. Personagens", "3. Falas"]
+
 const FONT := 14
 const PANEL_BG := Color(0.06, 0.07, 0.09, 0.98)
+const BACKDROP := Color(0.03, 0.035, 0.05, 0.88)
 const SPREAD_X := [330.0, 950.0, 640.0]   # onde nasce o 1º, 2º e 3º retrato
+const IMAGE_TYPES := ["png", "jpg", "jpeg", "webp"]
+const NAME_COLORS := ["#e2a23a", "#7fa8d0", "#d08a94", "#8fbf7a", "#b48ad8", "#d8c27a"]
+const SILHOUETTE_H := 560.0
 
 var is_open: bool = false
+var tab: int = Tab.WHEN
 var data: StoryData
 var moment_index: int = -1
 var line_index: int = 0
@@ -34,34 +47,53 @@ var portrait_index: int = -1
 var dirty: bool = false
 
 var _root: Control
+var _backdrop: ColorRect
 var _view: DialogueView
 var _overlay: Control
 var _text: TextEdit
-var _left: PanelContainer
-var _top: PanelContainer
-var _moment_list: ItemList
-var _type_option: OptionButton
-var _station_label: Label
-var _station_option: OptionButton
+var _header: PanelContainer
+var _tab_buttons: Array[Button] = []
+var _status: Label
+# aba Quando
+var _when_page: PanelContainer
+var _map: RouteMap
+var _when_info: Label
+var _when_warn: Label
 var _percent_row: HBoxContainer
 var _percent: SpinBox
-var _use_train: Button
-var _trigger_box: VBoxContainer
+var _moment_tools: Array[Control] = []
+var _moment_list: ItemList
+var _station_menu: PopupMenu
+var _menu_station := -1
+# aba Personagens
+var _char_page: PanelContainer
 var _char_list: ItemList
+var _new_char_name: LineEdit
+var _char_detail: VBoxContainer
+var _char_empty: Label
 var _char_name: LineEdit
 var _char_color: ColorPickerButton
-var _char_folder: Label
+var _expr_flow: HFlowContainer
+var _expr_name: LineEdit
+var _file_dialog: FileDialog
+# aba Falas
+var _lines_bar: PanelContainer
+var _moment_option: OptionButton
 var _line_label: Label
 var _speaker_option: OptionButton
 var _add_char_option: OptionButton
 var _expr_option: OptionButton
-var _status: Label
 var _line_tools: Array[Control] = []
 var _portrait_tools: Array[Control] = []
+
+var _confirm: ConfirmationDialog
+var _confirm_action: Callable
+var _hud_was_visible := true
 var _updating := false
 var _dragging := false
 var _drag_delta := Vector2.ZERO
 var _testing := false
+var _map_timer := 0.0
 
 
 static func is_available() -> bool:
@@ -75,6 +107,8 @@ func _ready() -> void:
 	layer = 18   # acima da conversa (16), abaixo do menu de opções (20)
 	_build()
 	_root.visible = false
+	get_window().files_dropped.connect(_on_files_dropped)
+	set_process(false)
 
 
 func _director() -> StoryDirector:
@@ -85,13 +119,18 @@ func _player() -> StoryPlayer:
 	return get_node_or_null(player_path) as StoryPlayer
 
 
-func _route() -> StationTracker:
+func _state() -> GameState:
 	var game := get_node_or_null(game_path)
-	return game.state.route if game else null
+	return game.state if game else null
+
+
+func _route() -> StationTracker:
+	var st := _state()
+	return st.route if st else null
 
 
 # ---------------------------------------------------------------------------
-# Abrir, fechar, salvar, testar
+# Abrir, fechar, abas, salvar, testar
 # ---------------------------------------------------------------------------
 
 func toggle() -> void:
@@ -108,13 +147,21 @@ func open() -> void:
 	data = _director().data
 	is_open = true
 	_root.visible = true
+	var hud := get_node_or_null(hud_path)
+	if hud:
+		_hud_was_visible = hud.visible
+		hud.visible = false
 	if _player():
 		_player().set_hold(true)
 	if moment_index >= data.moments.size():
 		moment_index = data.moments.size() - 1
 	if moment_index < 0 and not data.moments.is_empty():
 		moment_index = 0
+	if data.moments.is_empty():
+		tab = Tab.WHEN
 	_refresh_all()
+	select_tab(tab)
+	set_process(true)
 
 
 func close() -> void:
@@ -124,9 +171,37 @@ func close() -> void:
 	_dragging = false
 	_text.release_focus()
 	_root.visible = false
+	set_process(false)
+	var hud := get_node_or_null(hud_path)
+	if hud:
+		hud.visible = _hud_was_visible
 	_director().set_data(data)   # o jogo já usa o que foi editado
 	if _player():
 		_player().set_hold(false)
+
+
+func select_tab(t: int) -> void:
+	tab = t
+	for i in _tab_buttons.size():
+		_tab_buttons[i].set_pressed_no_signal(i == t)
+	_when_page.visible = t == Tab.WHEN
+	_char_page.visible = t == Tab.CHARACTERS
+	var lines := t == Tab.LINES
+	_lines_bar.visible = lines
+	_view.visible = lines and not _line().is_empty()
+	_overlay.visible = lines
+	_text.visible = lines and not _line().is_empty()
+	_backdrop.color = BACKDROP if not lines else Color(0, 0, 0, 0)
+	_text.release_focus()
+	_dragging = false
+	if t == Tab.WHEN:
+		_refresh_when()
+	elif t == Tab.CHARACTERS:
+		_refresh_characters(_selected_char())
+	else:
+		_refresh_moment_option()
+		_refresh_line()
+	_layout()
 
 
 func save() -> Error:
@@ -141,10 +216,11 @@ func save() -> Error:
 	return err
 
 
-## Toca o momento selecionado como o jogador veria; o editor volta no fim.
+## Toca a conversa selecionada como o jogador veria; o editor volta no fim.
 func test_moment() -> void:
 	var m := _moment()
 	if m.is_empty() or _player() == null:
+		_set_status("Escolha uma conversa primeiro (aba 1. Quando)", true)
 		return
 	_testing = true
 	close()
@@ -166,11 +242,29 @@ func _input(event: InputEvent) -> void:
 		toggle()
 		get_viewport().set_input_as_handled()
 	elif is_open and key.keycode == KEY_ESCAPE:
+		if _confirm.visible or _station_menu.visible:
+			return   # ESC fecha a janelinha, não o editor
 		close()
 		get_viewport().set_input_as_handled()   # não abre o menu de opções
 	elif is_open and key.keycode == KEY_S and key.ctrl_pressed:
 		save()
 		get_viewport().set_input_as_handled()
+
+
+## O trem continua andando: o "trem aqui" do mapa acompanha (4 vezes por segundo).
+func _process(delta: float) -> void:
+	if tab != Tab.WHEN:
+		return
+	_map_timer += delta
+	if _map_timer >= 0.25:
+		_map_timer = 0.0
+		_update_map_train()
+
+
+func _ask(text: String, action: Callable) -> void:
+	_confirm_action = action
+	_confirm.dialog_text = text
+	_confirm.popup_centered()
 
 
 # ---------------------------------------------------------------------------
@@ -207,19 +301,50 @@ func _set_status(text: String, warn: bool) -> void:
 
 
 # ---------------------------------------------------------------------------
-# Momentos
+# Conversas (aba Quando)
 # ---------------------------------------------------------------------------
 
-func add_moment() -> void:
-	var r := _route()
-	var station := clampi(r.reached_count, 0, r.station_count() - 1) if r else 0
-	data.moments.append({"id": StoryData.new_id(), "trigger": {"type": "arrive", "station": station},
+## Conversa nova (sem gatilho: chegada na próxima estação).
+func add_moment(trigger: Dictionary = {}) -> void:
+	if trigger.is_empty():
+		var r := _route()
+		var station := clampi(r.reached_count, 0, r.station_count() - 1) if r else 0
+		trigger = {"type": "arrive", "station": station}
+	data.moments.append({"id": StoryData.new_id(), "trigger": trigger,
 		"lines": [{"speaker": "", "text": "", "portraits": []}]})
 	moment_index = data.moments.size() - 1
 	line_index = 0
 	portrait_index = -1
 	_changed()
 	_refresh_all()
+	_set_status("Conversa %d criada: escreva as falas na aba 3" % data.moments.size(), true)
+
+
+func add_station_moment(station: int, type: String) -> void:
+	if type == "start":
+		add_moment({"type": "start"})
+	else:
+		add_moment({"type": type, "station": station})
+
+
+## Conversa nova exatamente onde o trem está agora.
+func add_moment_at_train() -> void:
+	var st := _state()
+	if st == null:
+		return
+	if st.route.is_complete():
+		_set_status("A rota acabou: não há trecho à frente", true)
+		return
+	var pct := clampf(snappedf(st.route.progress(st.train.distance_m) * 100.0, 0.1), StoryData.MIN_PERCENT, 100.0)
+	add_moment({"type": "point", "station": st.route.reached_count, "percent": pct})
+
+
+func set_trigger(trigger: Dictionary) -> void:
+	if _moment().is_empty():
+		return
+	_moment()["trigger"] = trigger
+	_changed()
+	_refresh_when()
 
 
 func delete_moment() -> void:
@@ -233,60 +358,90 @@ func delete_moment() -> void:
 	_refresh_all()
 
 
-func _on_moment_selected(i: int) -> void:
+func _ask_delete_moment() -> void:
+	if _moment().is_empty():
+		return
+	_ask("Apagar a conversa %d e todas as falas dela?" % (moment_index + 1), delete_moment)
+
+
+func select_moment(i: int) -> void:
 	moment_index = i
 	line_index = 0
 	portrait_index = -1
-	_refresh_all()
+	_refresh_when()
 
 
-func _on_type_selected(idx: int) -> void:
-	if _updating or _moment().is_empty():
+func _on_track_clicked(station: int, percent: float) -> void:
+	add_moment({"type": "point", "station": station, "percent": percent})
+
+
+func _on_station_clicked(index: int) -> void:
+	_menu_station = index
+	_station_menu.clear()
+	if index < 0:
+		_station_menu.add_item("Conversa no começo de um jogo novo", 0)
+	else:
+		var n := _route().station_name(index)
+		_station_menu.add_item("Conversa quando o trem chegar em %s" % n, 1)
+		_station_menu.add_item("Conversa quando o trem sair de %s" % n, 2)
+	_station_menu.reset_size()
+	_station_menu.popup(Rect2i(Vector2i(_root.get_local_mouse_position()), Vector2i.ZERO))
+
+
+func _on_station_menu(id: int) -> void:
+	add_station_moment(_menu_station, ["start", "arrive", "depart"][id])
+
+
+func _on_marker_dragged(i: int, station: int, percent: float) -> void:
+	if i != moment_index:
+		select_moment(i)
+	var t: Dictionary = _moment()["trigger"]
+	if int(t.get("station", -1)) == station and is_equal_approx(float(t.get("percent", -1.0)), percent):
 		return
-	var old: Dictionary = _moment()["trigger"]
-	var type: String = StoryData.TRIGGERS[idx]
-	var t := {"type": type}
-	if type != "start":
-		t["station"] = int(old.get("station", 0))
-	if type == "point":
-		t["percent"] = float(old.get("percent", 50.0))
-	_moment()["trigger"] = t
+	_moment()["trigger"] = {"type": "point", "station": station, "percent": percent}
 	_changed()
-	_refresh_moment_fields()
-	_refresh_moment_list()
-
-
-func _on_station_selected(idx: int) -> void:
-	if _updating or _moment().is_empty():
-		return
-	_moment()["trigger"]["station"] = idx
-	_changed()
-	_refresh_moment_list()
+	_refresh_when()
 
 
 func _on_percent_changed(value: float) -> void:
-	if _updating or _moment().is_empty():
+	if _updating or _moment().is_empty() or _moment()["trigger"]["type"] != "point":
 		return
 	_moment()["trigger"]["percent"] = clampf(value, StoryData.MIN_PERCENT, 100.0)
 	_changed()
-	_refresh_moment_list()
+	_refresh_when()
 
 
-## Ponto do trecho exatamente onde o trem está agora.
-func use_train_position() -> void:
-	var game := get_node_or_null(game_path)
-	if _moment().is_empty() or game == null:
-		return
-	var st: GameState = game.state
-	if st.route.is_complete():
-		_set_status("A rota acabou: não há trecho à frente", true)
-		return
-	var pct := clampf(snappedf(st.route.progress(st.train.distance_m) * 100.0, 0.1), StoryData.MIN_PERCENT, 100.0)
-	_moment()["trigger"] = {"type": "point", "station": st.route.reached_count, "percent": pct}
-	_changed()
-	_refresh_moment_fields()
-	_refresh_moment_list()
-	_set_status("Ponto onde o trem está. Nesta partida ele já passou daqui: use Testar.", true)
+## Frase completa de quando a conversa aparece.
+func describe_long(m: Dictionary) -> String:
+	var t: Dictionary = m["trigger"]
+	var r := _route()
+	var st := int(t.get("station", 0))
+	var station_name := r.station_name(st) if r and st < r.station_count() else "?"
+	match str(t["type"]):
+		"start":
+			return "aparece no começo de um jogo novo"
+		"arrive":
+			return "aparece quando o trem chegar em " + station_name
+		"depart":
+			return "aparece quando o trem sair de " + station_name
+		"point":
+			var from := "o início" if st == 0 else (r.station_name(st - 1) if r else "?")
+			return "aparece a " + str(snappedf(float(t["percent"]), 0.1)) + "% do caminho entre " + from + " e " + station_name
+	return "?"
+
+
+func _moment_title(i: int) -> String:
+	var m: Dictionary = data.moments[i]
+	var first := ""
+	for l in m["lines"]:
+		if str(l["text"]).strip_edges() != "":
+			first = str(l["text"]).strip_edges()
+			break
+	if first.length() > 40:
+		first = first.substr(0, 40) + "..."
+	var lines := (m["lines"] as Array).size()
+	var title := "%d. %s  ·  %d %s" % [i + 1, StoryData.describe(m["trigger"], _route()), lines, "fala" if lines == 1 else "falas"]
+	return title + ("  ·  \"" + first + "\"" if first != "" else "  ·  (sem texto ainda)")
 
 
 # ---------------------------------------------------------------------------
@@ -312,7 +467,6 @@ func add_line() -> void:
 	line_index += 1
 	_changed()
 	_refresh_line()
-	_refresh_moment_list()
 	_text.grab_focus()
 
 
@@ -328,7 +482,6 @@ func delete_line() -> void:
 	portrait_index = -1
 	_changed()
 	_refresh_line()
-	_refresh_moment_list()
 
 
 func move_line(delta: int) -> void:
@@ -359,6 +512,15 @@ func _on_speaker_selected(idx: int) -> void:
 	_refresh_preview()
 
 
+func _on_moment_option(idx: int) -> void:
+	if _updating:
+		return
+	moment_index = idx
+	line_index = 0
+	portrait_index = -1
+	_refresh_line()
+
+
 # ---------------------------------------------------------------------------
 # Retratos
 # ---------------------------------------------------------------------------
@@ -367,7 +529,7 @@ func add_portrait(character_id: String = "") -> void:
 	var ids := _char_ids()
 	if character_id == "":
 		if ids.is_empty() or _add_char_option.selected < 0:
-			_set_status("Crie um personagem primeiro (painel da esquerda)", true)
+			_set_status("Crie um personagem primeiro (aba 2. Personagens)", true)
 			return
 		character_id = ids[_add_char_option.selected]
 	var ps := _portraits()
@@ -380,7 +542,7 @@ func add_portrait(character_id: String = "") -> void:
 		"x": SPREAD_X[ps.size()], "y": DialogueView.REF_SIZE.y, "scale": 1.0, "flip": ps.size() == 1}
 	var tex := StoryAssets.portrait_texture(character_id, StoryAssets.DEFAULT_EXPRESSION)
 	if tex and tex.get_height() > 0:
-		p["scale"] = snappedf(620.0 / tex.get_height(), 0.01)   # cabe na tela
+		p["scale"] = clampf(snappedf(620.0 / tex.get_height(), 0.01), 0.1, 4.0)   # cabe na tela
 	ps.append(p)
 	portrait_index = ps.size() - 1
 	_changed()
@@ -424,12 +586,6 @@ func _on_expr_selected(idx: int) -> void:
 	_refresh_preview()
 
 
-func reload_images() -> void:
-	StoryAssets.clear_cache()
-	_refresh_line()
-	_set_status("Imagens recarregadas", false)
-
-
 ## Retrato debaixo do mouse (o de cima primeiro), ou -1.
 func portrait_at(pos: Vector2) -> int:
 	for i in range(_view.portraits.size() - 1, -1, -1):
@@ -439,6 +595,8 @@ func portrait_at(pos: Vector2) -> int:
 
 
 func _on_root_input(event: InputEvent) -> void:
+	if tab != Tab.LINES:
+		return
 	var mb := event as InputEventMouseButton
 	if mb:
 		if mb.button_index == MOUSE_BUTTON_LEFT:
@@ -475,7 +633,7 @@ func _on_root_input(event: InputEvent) -> void:
 
 
 # ---------------------------------------------------------------------------
-# Personagens
+# Personagens e imagens
 # ---------------------------------------------------------------------------
 
 func _char_ids() -> Array:
@@ -493,19 +651,21 @@ func _selected_char() -> String:
 func add_character(char_name: String = "") -> String:
 	char_name = char_name.strip_edges()
 	if char_name == "":
-		char_name = _char_name.text.strip_edges()
+		char_name = _new_char_name.text.strip_edges()
 	if char_name == "":
-		char_name = "Personagem"
+		_set_status("Escreva o nome do personagem antes de criar", true)
+		return ""
 	var base := slug(char_name)
 	var id := base
 	var n := 2
 	while data.characters.has(id):
 		id = "%s_%d" % [base, n]
 		n += 1
-	data.characters[id] = {"name": char_name, "color": "#" + _char_color.color.to_html(false)}
+	data.characters[id] = {"name": char_name, "color": NAME_COLORS[data.characters.size() % NAME_COLORS.size()]}
+	_new_char_name.text = ""
 	_changed()
 	_refresh_characters(id)
-	_refresh_line()
+	_set_status("%s criado: agora escolha a imagem" % char_name, true)
 	return id
 
 
@@ -522,29 +682,132 @@ func delete_character() -> void:
 	portrait_index = -1
 	_changed()
 	_refresh_characters("")
-	_refresh_line()
+
+
+func _ask_delete_character() -> void:
+	var id := _selected_char()
+	if id == "":
+		return
+	_ask("Apagar %s? Ele sai de todas as falas (as imagens continuam na pasta)." % data.characters[id]["name"], delete_character)
 
 
 func open_character_folder() -> void:
 	var id := _selected_char()
 	if id == "":
 		return
-	var dir := ProjectSettings.globalize_path(StoryAssets.CHARACTERS_DIR.path_join(id))
+	var dir := ProjectSettings.globalize_path(StoryAssets.characters_dir.path_join(id))
 	DirAccess.make_dir_recursive_absolute(dir)
 	OS.shell_open(dir)
 
 
-func _on_char_selected(_i: int) -> void:
+## Expressões com imagem na pasta do personagem (sem a "normal" automática).
+static func images_of(character_id: String) -> Array:
+	var list := []
+	var dir := StoryAssets.characters_dir.path_join(character_id)
+	if DirAccess.dir_exists_absolute(dir):
+		for f in DirAccess.get_files_at(dir):
+			if f.get_extension().to_lower() == "png":
+				list.append(f.get_basename())
+	list.sort()
+	return list
+
+
+static func expressions_of(character_id: String) -> Array:
+	var list := [StoryAssets.DEFAULT_EXPRESSION]
+	for e in images_of(character_id):
+		if not e in list:
+			list.append(e)
+	return list
+
+
+## Copia uma imagem (PNG, JPG ou WEBP) para a pasta do personagem como
+## <expressão>.png. Sem nome: "normal" se ainda não tem nenhuma, senão o nome do arquivo.
+func import_image(character_id: String, source: String, expression: String = "") -> Error:
+	if not data.characters.has(character_id):
+		_set_status("Escolha um personagem primeiro", true)
+		return ERR_DOES_NOT_EXIST
+	if not source.get_extension().to_lower() in IMAGE_TYPES:
+		_set_status("Use uma imagem PNG, JPG ou WEBP", true)
+		return ERR_FILE_UNRECOGNIZED
+	var img := Image.load_from_file(source)
+	if img == null or img.is_empty():
+		_set_status("Não consegui abrir essa imagem", true)
+		return ERR_FILE_CORRUPT
+	var had := images_of(character_id)
+	var expr := slug(expression) if expression.strip_edges() != "" else ""
+	if expr == "":
+		expr = StoryAssets.DEFAULT_EXPRESSION if not StoryAssets.DEFAULT_EXPRESSION in had else slug(source.get_file().get_basename())
+	var dir := ProjectSettings.globalize_path(StoryAssets.characters_dir.path_join(character_id))
+	DirAccess.make_dir_recursive_absolute(dir)
+	var err := img.save_png(dir.path_join(expr + ".png"))
+	if err != OK:
+		_set_status("Erro ao copiar a imagem (%s)" % error_string(err), true)
+		return err
+	StoryAssets.clear_cache()
+	if had.is_empty():
+		_fit_silhouettes(character_id, img.get_height())
+	_expr_name.text = ""
+	_refresh_characters(character_id)
+	_refresh_portrait_tools()
+	_refresh_preview()
+	_set_status("Imagem \"%s\" adicionada" % expr, false)
+	return OK
+
+
+## 1ª imagem do personagem: os retratos que eram silhueta ficam do mesmo tamanho.
+func _fit_silhouettes(character_id: String, height: int) -> void:
+	if height <= 0:
+		return
+	var k := SILHOUETTE_H / float(height)
+	var changed := false
+	for m in data.moments:
+		for l in m["lines"]:
+			for p in l["portraits"]:
+				if p["character"] == character_id:
+					p["scale"] = clampf(snappedf(float(p["scale"]) * k, 0.01), 0.1, 4.0)
+					changed = true
+	if changed:
+		_changed()
+
+
+func remove_image(character_id: String, expression: String) -> void:
+	var path := ProjectSettings.globalize_path(StoryAssets.portrait_path(character_id, expression))
+	for f in [path, path + ".import"]:
+		if FileAccess.file_exists(f):
+			OS.move_to_trash(f)
+	StoryAssets.clear_cache()
+	_refresh_characters(character_id)
+	_refresh_preview()
+	_set_status("Imagem \"%s\" foi para a Lixeira" % expression, false)
+
+
+func _choose_image() -> void:
+	if _selected_char() == "":
+		_set_status("Crie ou escolha um personagem primeiro", true)
+		return
+	_file_dialog.popup_centered_ratio(0.6)
+
+
+func _on_file_chosen(path: String) -> void:
+	import_image(_selected_char(), path, _expr_name.text)
+
+
+## Arquivos arrastados do Explorer para a janela do jogo.
+func _on_files_dropped(files: PackedStringArray) -> void:
+	if not is_open:
+		return
+	if tab != Tab.CHARACTERS:
+		select_tab(Tab.CHARACTERS)
 	var id := _selected_char()
-	_updating = true
-	if id != "":
-		var c: Dictionary = data.characters[id]
-		_char_name.text = str(c["name"])
-		_char_color.color = StoryAssets.parse_color(c.get("color", ""), DialogueView.DEFAULT_NAME_COLOR)
-		_char_folder.text = "Imagens: story/characters/%s/\n(um PNG por expressão, ex.: normal.png)" % id
-	else:
-		_char_folder.text = "Escreva o nome e clique em + Personagem"
-	_updating = false
+	if id == "":
+		_set_status("Crie ou escolha um personagem antes de soltar a imagem", true)
+		return
+	for f in files:
+		import_image(id, f, _expr_name.text if files.size() == 1 else "")
+
+
+func _on_char_selected(_i: int) -> void:
+	_refresh_char_detail()
 
 
 func _on_char_name_changed(text: String) -> void:
@@ -553,8 +816,7 @@ func _on_char_name_changed(text: String) -> void:
 		return
 	data.characters[id]["name"] = text.strip_edges()
 	_changed()
-	_refresh_characters(id, false)
-	_refresh_preview()
+	_char_list.set_item_text(_char_list.get_selected_items()[0], text.strip_edges())
 
 
 func _on_char_color_changed(color: Color) -> void:
@@ -562,8 +824,8 @@ func _on_char_color_changed(color: Color) -> void:
 	if _updating or id == "":
 		return
 	data.characters[id]["color"] = "#" + color.to_html(false)
+	_char_list.set_item_custom_fg_color(_char_list.get_selected_items()[0], color)
 	_changed()
-	_refresh_preview()
 
 
 ## Nome de pasta a partir do nome do personagem ("João Cinza" -> "joao_cinza").
@@ -583,75 +845,132 @@ static func slug(text: String) -> String:
 	return out if out != "" else "personagem"
 
 
-static func expressions_of(character_id: String) -> Array:
-	var list := [StoryAssets.DEFAULT_EXPRESSION]
-	var dir := StoryAssets.CHARACTERS_DIR.path_join(character_id)
-	if DirAccess.dir_exists_absolute(dir):
-		for f in DirAccess.get_files_at(dir):
-			if f.get_extension().to_lower() == "png":
-				var e := f.get_basename()
-				if not e in list:
-					list.append(e)
-	return list
-
-
 # ---------------------------------------------------------------------------
 # Atualizar a tela
 # ---------------------------------------------------------------------------
 
 func _refresh_all() -> void:
-	_refresh_moment_list()
-	_refresh_moment_fields()
+	_refresh_when()
 	_refresh_characters(_selected_char())
+	_refresh_moment_option()
 	_refresh_line()
 
 
-func _refresh_moment_list() -> void:
-	var r := _route()
+func _update_map_train() -> void:
+	var st := _state()
+	if st == null:
+		return
+	_map.route = st.route
+	_map.train_station = st.route.reached_count
+	_map.train_frac = st.route.progress(st.train.distance_m) if not st.route.is_complete() else 0.0
+	_map.story_distance = st.story_distance
+	_map.queue_redraw()
+
+
+func _refresh_when() -> void:
+	_map.moments = data.moments
+	_map.selected = moment_index
+	_update_map_train()
 	_moment_list.clear()
 	for i in data.moments.size():
-		var m: Dictionary = data.moments[i]
-		_moment_list.add_item("%d. %s  (%d)" % [i + 1, StoryData.describe(m["trigger"], r), (m["lines"] as Array).size()])
+		_moment_list.add_item(_moment_title(i))
 	if moment_index >= 0 and moment_index < data.moments.size():
 		_moment_list.select(moment_index)
-
-
-func _refresh_moment_fields() -> void:
-	_updating = true
+		_moment_list.ensure_current_is_visible()
 	var m := _moment()
-	_trigger_box.visible = not m.is_empty()
-	if not m.is_empty():
-		var t: Dictionary = m["trigger"]
-		_type_option.select(StoryData.TRIGGERS.find(t["type"]))
-		var has_station: bool = t["type"] != "start"
-		_station_label.visible = has_station
-		_station_option.visible = has_station
-		_station_label.text = "Até a estação:" if t["type"] == "point" else "Estação:"
-		if has_station:
-			_station_option.select(clampi(int(t["station"]), 0, _station_option.item_count - 1))
-		_percent_row.visible = t["type"] == "point"
-		if t["type"] == "point":
-			_percent.value = float(t["percent"])
-	_updating = false
+	for c in _moment_tools:
+		c.visible = not m.is_empty()
+	_when_warn.text = ""
+	if m.is_empty():
+		_when_info.text = "Nenhuma conversa escolhida. Clique na linha acima para criar uma."
+		_percent_row.visible = false
+		return
+	_when_info.text = "Conversa %d: %s" % [moment_index + 1, describe_long(m)]
+	var t: Dictionary = m["trigger"]
+	_percent_row.visible = t["type"] == "point"
+	if t["type"] == "point":
+		_updating = true
+		_percent.value = float(t["percent"])
+		_updating = false
+	if m["id"] in (_state().story_seen if _state() else []):
+		_when_warn.text = "Esta conversa já apareceu nesta partida. Para ver de novo, use Testar conversa."
+	elif _map._passed(m):
+		_when_warn.text = "Nesta partida o trem já passou daqui. Ela aparece num jogo novo; para ver agora, use Testar conversa."
 
 
-func _refresh_characters(select_id: String, rebuild_options: bool = true) -> void:
+func _refresh_characters(select_id: String) -> void:
 	var ids := _char_ids()
 	_char_list.clear()
 	for id in ids:
-		_char_list.add_item(str(data.characters[id]["name"]))
-		_char_list.set_item_custom_fg_color(_char_list.item_count - 1, StoryAssets.parse_color(data.characters[id].get("color", ""), DialogueView.DEFAULT_NAME_COLOR))
+		var i := _char_list.add_item(str(data.characters[id]["name"]))
+		_char_list.set_item_custom_fg_color(i, StoryAssets.parse_color(data.characters[id].get("color", ""), DialogueView.DEFAULT_NAME_COLOR))
+		var imgs := images_of(id)
+		if not imgs.is_empty():
+			var e: String = StoryAssets.DEFAULT_EXPRESSION if StoryAssets.DEFAULT_EXPRESSION in imgs else imgs[0]
+			_char_list.set_item_icon(i, StoryAssets.portrait_texture(id, e))
 	var k := ids.find(select_id)
+	if k < 0 and not ids.is_empty():
+		k = 0
 	if k >= 0:
 		_char_list.select(k)
-	_on_char_selected(k)
-	if rebuild_options:
-		var keep := _add_char_option.selected
-		_add_char_option.clear()
-		for id in ids:
-			_add_char_option.add_item(str(data.characters[id]["name"]))
-		if not ids.is_empty():
-			_add_char_option.select(clampi(k if k >= 0 else keep, 0, ids.size() - 1))
+	_refresh_char_detail()
+	var keep := _add_char_option.selected
+	_add_char_option.clear()
+	for id in ids:
+		_add_char_option.add_item(str(data.characters[id]["name"]))
+	if not ids.is_empty():
+		_add_char_option.select(clampi(keep, 0, ids.size() - 1))
+
+
+func _refresh_char_detail() -> void:
+	var id := _selected_char()
+	_char_detail.visible = id != ""
+	_char_empty.visible = id == ""
+	for c in _expr_flow.get_children():
+		c.queue_free()
+	if id == "":
+		return
+	_updating = true
+	var c: Dictionary = data.characters[id]
+	_char_name.text = str(c["name"])
+	_char_color.color = StoryAssets.parse_color(c.get("color", ""), DialogueView.DEFAULT_NAME_COLOR)
+	_updating = false
+	var imgs := images_of(id)
+	if imgs.is_empty():
+		var l := _label("Ainda sem imagem: na fala aparece uma silhueta no lugar.", 13, HudSkin.CREAM_DARK)
+		_expr_flow.add_child(l)
+	for e in imgs:
+		_expr_flow.add_child(_expr_card(id, e))
+	_expr_name.placeholder_text = StoryAssets.DEFAULT_EXPRESSION if imgs.is_empty() else "ex.: feliz, triste, bravo"
+	_layout.call_deferred()   # as miniaturas mudam o tamanho mínimo da página
+
+
+func _expr_card(id: String, expr: String) -> Control:
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", HudSkin.box(Color(0.1, 0.11, 0.14), Color(HudSkin.BRASS, 0.5), 1, 6, 6.0))
+	var v := VBoxContainer.new()
+	card.add_child(v)
+	var pic := TextureRect.new()
+	pic.custom_minimum_size = Vector2(120, 150)
+	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	pic.texture = StoryAssets.portrait_texture(id, expr)
+	v.add_child(pic)
+	var name_label := _label(expr, 13)
+	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(name_label)
+	v.add_child(_button("Remover", func(): _ask("Mandar a imagem \"%s\" para a Lixeira?" % expr, remove_image.bind(id, expr))))
+	return card
+
+
+func _refresh_moment_option() -> void:
+	_updating = true
+	_moment_option.clear()
+	for i in data.moments.size():
+		_moment_option.add_item(_moment_title(i))
+	if moment_index >= 0:
+		_moment_option.select(moment_index)
+	_updating = false
 
 
 func _refresh_line() -> void:
@@ -659,8 +978,9 @@ func _refresh_line() -> void:
 	var has := not lines.is_empty()
 	for c in _line_tools:
 		c.visible = has
-	_text.visible = has
-	_line_label.text = "Fala %d de %d" % [line_index + 1, lines.size()] if has else "Crie um momento (+ Momento)"
+	_moment_option.visible = has
+	_text.visible = has and tab == Tab.LINES
+	_line_label.text = "Fala %d de %d" % [line_index + 1, lines.size()] if has else "Nenhuma conversa ainda: crie uma na aba 1. Quando"
 	_updating = true
 	_speaker_option.clear()
 	_speaker_option.add_item("Narrador")
@@ -699,7 +1019,7 @@ func _refresh_portrait_tools() -> void:
 
 func _refresh_preview() -> void:
 	var l := _line()
-	if l.is_empty():
+	if l.is_empty() or tab != Tab.LINES:
 		_view.visible = false
 		_overlay.queue_redraw()
 		return
@@ -723,10 +1043,14 @@ func _draw_overlay() -> void:
 
 func _layout() -> void:
 	var s := _root.size
-	_left.position = Vector2(8, 8)
-	_left.size = Vector2(PANEL_W, maxf(300.0, s.y - DialogueView.BOX_HEIGHT - DialogueView.BOX_BOTTOM_GAP - 40.0))
-	_top.position = Vector2(PANEL_W + 16, 8)
-	_top.size = Vector2(s.x - PANEL_W - 24, 0)
+	_header.position = Vector2(8, 8)
+	_header.size = Vector2(s.x - 16, 0)
+	var top := 8.0 + _header.get_combined_minimum_size().y + 8.0
+	for page in [_when_page, _char_page]:
+		page.position = Vector2(8, top)
+		page.size = Vector2(s.x - 16, s.y - top - 8)
+	_lines_bar.position = Vector2(8, top)
+	_lines_bar.size = Vector2(s.x - 16, 0)
 	var box := _view.box_rect()
 	_text.position = box.position + Vector2(24, 26)
 	_text.size = box.size - Vector2(48, 36)
@@ -744,6 +1068,13 @@ func _build() -> void:
 	_root.theme = HudSkin.make_theme("inicio")
 	_root.gui_input.connect(_on_root_input)
 	add_child(_root)
+
+	_backdrop = ColorRect.new()
+	_backdrop.name = "Backdrop"
+	_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_backdrop.color = BACKDROP
+	_root.add_child(_backdrop)
 
 	_view = DialogueView.new()
 	_view.name = "Preview"
@@ -771,16 +1102,39 @@ func _build() -> void:
 	_text.text_changed.connect(_on_text_changed)
 	_root.add_child(_text)
 
-	_build_left()
-	_build_top()
+	_build_header()
+	_build_when()
+	_build_characters()
+	_build_lines_bar()
+
+	_confirm = ConfirmationDialog.new()
+	_confirm.name = "Confirm"
+	_confirm.title = "Confirmar"
+	_confirm.ok_button_text = "Apagar"
+	_confirm.cancel_button_text = "Cancelar"
+	_confirm.confirmed.connect(func():
+		if _confirm_action.is_valid():
+			_confirm_action.call())
+	_root.add_child(_confirm)
+
+	_file_dialog = FileDialog.new()
+	_file_dialog.name = "ImageDialog"
+	_file_dialog.title = "Escolher imagem do personagem"
+	_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	_file_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	_file_dialog.use_native_dialog = true
+	_file_dialog.filters = PackedStringArray(["*.png, *.jpg, *.jpeg, *.webp ; Imagens"])
+	_file_dialog.file_selected.connect(_on_file_chosen)
+	_root.add_child(_file_dialog)
+
 	_root.resized.connect(_layout)
 	_layout.call_deferred()
 
 
-func _panel() -> PanelContainer:
+func _panel(parent: Control = null) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.add_theme_stylebox_override("panel", HudSkin.box(PANEL_BG, Color(HudSkin.BRASS, 0.8), 2, 8, 10.0))
-	_root.add_child(p)
+	(parent if parent else _root).add_child(p)
 	return p
 
 
@@ -818,45 +1172,53 @@ func _row(parent: Control, children: Array) -> HBoxContainer:
 	return h
 
 
-func _build_left() -> void:
-	_left = _panel()
-	_left.name = "LeftPanel"
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_left.add_child(scroll)
-	var v := VBoxContainer.new()
-	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	v.add_theme_constant_override("separation", 6)
-	scroll.add_child(v)
-	v.add_child(_label("EDITOR DE HISTÓRIA", 18, HudSkin.BRASS))
-	v.add_child(_label("MOMENTOS (quando a conversa acontece)", 12, HudSkin.CREAM_DARK))
-	_moment_list = ItemList.new()
-	_moment_list.name = "MomentList"
-	_moment_list.custom_minimum_size = Vector2(0, 84)
-	_moment_list.add_theme_font_size_override("font_size", 13)
-	_moment_list.item_selected.connect(_on_moment_selected)
-	v.add_child(_moment_list)
-	_row(v, [_button("+ Momento", add_moment), _button("Apagar momento", delete_moment)])
+func _spacer() -> Control:
+	var c := Control.new()
+	c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return c
 
-	_trigger_box = VBoxContainer.new()
-	_trigger_box.add_theme_constant_override("separation", 4)
-	v.add_child(_trigger_box)
-	_type_option = _option()
-	_type_option.name = "TypeOption"
-	for t in StoryData.TRIGGERS:
-		_type_option.add_item(StoryData.TRIGGER_NAMES[t])
-	_type_option.item_selected.connect(_on_type_selected)
-	_row(_trigger_box, [_label("Quando:"), _type_option])
-	_station_label = _label("Estação:")
-	_station_option = _option()
-	_station_option.name = "StationOption"
-	_station_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var r := _route()
-	if r:
-		for i in r.station_count():
-			_station_option.add_item("%d. %s" % [i + 1, r.station_name(i)])
-	_station_option.item_selected.connect(_on_station_selected)
-	_row(_trigger_box, [_station_label, _station_option])
+
+func _build_header() -> void:
+	_header = _panel()
+	_header.name = "Header"
+	var items: Array = [_label("EDITOR DE HISTÓRIA", 17, HudSkin.BRASS)]
+	for i in TAB_NAMES.size():
+		var b := _button(TAB_NAMES[i], select_tab.bind(i))
+		b.name = "Tab%d" % i
+		b.toggle_mode = true
+		b.add_theme_font_size_override("font_size", 16)
+		b.custom_minimum_size = Vector2(150, 0)
+		_tab_buttons.append(b)
+		items.append(b)
+	_status = _label("", 13)
+	_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	items.append_array([_status, _button("Testar conversa", test_moment),
+		_button("Salvar (Ctrl+S)", func(): save()), _button("Fechar (F2)", close)])
+	_row(_header, items)
+
+
+func _build_when() -> void:
+	_when_page = _panel()
+	_when_page.name = "WhenPage"
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 8)
+	_when_page.add_child(v)
+	v.add_child(_label("Clique na linha onde a conversa deve aparecer. Arraste o número para mudar de lugar. Clique numa estação para uma conversa na chegada ou na saída.", 14, HudSkin.CREAM_DARK))
+	_map = RouteMap.new()
+	_map.name = "RouteMap"
+	_map.track_clicked.connect(_on_track_clicked)
+	_map.station_clicked.connect(_on_station_clicked)
+	_map.marker_pressed.connect(select_moment)
+	_map.marker_dragged.connect(_on_marker_dragged)
+	v.add_child(_map)
+
+	_when_info = _label("", 18, HudSkin.BRASS)
+	_when_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(_when_info)
+	_when_warn = _label("", 13, Color(1.0, 0.62, 0.3))
+	v.add_child(_when_warn)
 	_percent = SpinBox.new()
 	_percent.name = "Percent"
 	_percent.min_value = StoryData.MIN_PERCENT
@@ -864,43 +1226,118 @@ func _build_left() -> void:
 	_percent.step = 0.1
 	_percent.suffix = "%"
 	_percent.value_changed.connect(_on_percent_changed)
-	_percent_row = _row(_trigger_box, [_label("Ponto do caminho:"), _percent])
-	_use_train = _button("Usar posição atual do trem", use_train_position)
-	_trigger_box.add_child(_use_train)
+	var write := _button("Escrever as falas  →", select_tab.bind(Tab.LINES))
+	var test := _button("Testar conversa", test_moment)
+	var del := _button("Apagar conversa", _ask_delete_moment)
+	var tools := _row(v, [write, test, del, _spacer()])
+	_percent_row = _row(tools, [_label("Ajuste fino do ponto:"), _percent])
+	_moment_tools.append_array([write, test, del])
 
 	v.add_child(HSeparator.new())
-	v.add_child(_label("PERSONAGENS", 12, HudSkin.CREAM_DARK))
+	_row(v, [_label("Todas as conversas", 13, HudSkin.CREAM_DARK), _spacer(),
+		_button("Nova conversa onde o trem está agora", add_moment_at_train)])
+	_moment_list = ItemList.new()
+	_moment_list.name = "MomentList"
+	_moment_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_moment_list.add_theme_font_size_override("font_size", 14)
+	_moment_list.item_selected.connect(select_moment)
+	_moment_list.item_activated.connect(func(_i): select_tab(Tab.LINES))
+	v.add_child(_moment_list)
+
+	_station_menu = PopupMenu.new()
+	_station_menu.name = "StationMenu"
+	_station_menu.add_theme_font_size_override("font_size", 15)
+	_station_menu.id_pressed.connect(_on_station_menu)
+	_root.add_child(_station_menu)
+
+
+func _build_characters() -> void:
+	_char_page = _panel()
+	_char_page.name = "CharPage"
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 16)
+	_char_page.add_child(h)
+
+	var left := VBoxContainer.new()
+	left.custom_minimum_size = Vector2(280, 0)
+	left.add_theme_constant_override("separation", 6)
+	h.add_child(left)
+	left.add_child(_label("Personagens", 16, HudSkin.BRASS))
 	_char_list = ItemList.new()
 	_char_list.name = "CharList"
-	_char_list.custom_minimum_size = Vector2(0, 52)
-	_char_list.add_theme_font_size_override("font_size", 13)
+	_char_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_char_list.fixed_icon_size = Vector2i(36, 48)
+	_char_list.add_theme_font_size_override("font_size", 16)
 	_char_list.item_selected.connect(_on_char_selected)
-	v.add_child(_char_list)
+	left.add_child(_char_list)
+	left.add_child(_label("Novo personagem:", 13, HudSkin.CREAM_DARK))
+	_new_char_name = LineEdit.new()
+	_new_char_name.name = "NewCharName"
+	_new_char_name.placeholder_text = "Nome"
+	_new_char_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_new_char_name.add_theme_font_size_override("font_size", FONT)
+	_new_char_name.text_submitted.connect(func(_t): add_character())
+	_row(left, [_new_char_name, _button("Criar", func(): add_character())])
+
+	h.add_child(VSeparator.new())
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(right)
+	_char_empty = _label("Crie um personagem: escreva o nome à esquerda e clique em Criar.", 16, HudSkin.CREAM_DARK)
+	right.add_child(_char_empty)
+	_char_detail = VBoxContainer.new()
+	_char_detail.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_char_detail.add_theme_constant_override("separation", 10)
+	right.add_child(_char_detail)
+
 	_char_name = LineEdit.new()
 	_char_name.name = "CharName"
-	_char_name.placeholder_text = "Nome do personagem"
-	_char_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_char_name.add_theme_font_size_override("font_size", FONT)
+	_char_name.custom_minimum_size = Vector2(260, 0)
+	_char_name.add_theme_font_size_override("font_size", 16)
 	_char_name.text_changed.connect(_on_char_name_changed)
 	_char_color = ColorPickerButton.new()
 	_char_color.name = "CharColor"
-	_char_color.color = DialogueView.DEFAULT_NAME_COLOR
 	_char_color.edit_alpha = false
-	_char_color.custom_minimum_size = Vector2(40, 30)
+	_char_color.custom_minimum_size = Vector2(48, 32)
 	_char_color.color_changed.connect(_on_char_color_changed)
-	_row(v, [_char_name, _char_color])
-	_row(v, [_button("+ Personagem", func(): add_character()), _button("Abrir pasta", open_character_folder), _button("Apagar", delete_character)])
-	_char_folder = _label("", 11, HudSkin.CREAM_DARK)
-	_char_folder.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	v.add_child(_char_folder)
+	_row(_char_detail, [_label("Nome:"), _char_name, _label("Cor do nome:"), _char_color, _spacer(),
+		_button("Apagar personagem", _ask_delete_character)])
+
+	_char_detail.add_child(_label("Imagens (expressões)", 16, HudSkin.BRASS))
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_char_detail.add_child(scroll)
+	_expr_flow = HFlowContainer.new()
+	_expr_flow.name = "Images"
+	_expr_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_expr_flow.add_theme_constant_override("h_separation", 10)
+	_expr_flow.add_theme_constant_override("v_separation", 10)
+	scroll.add_child(_expr_flow)
+
+	_expr_name = LineEdit.new()
+	_expr_name.name = "ExprName"
+	_expr_name.custom_minimum_size = Vector2(200, 0)
+	_expr_name.add_theme_font_size_override("font_size", FONT)
+	var choose := _button("Escolher imagem...", _choose_image)
+	choose.add_theme_font_size_override("font_size", 16)
+	_row(_char_detail, [_label("Nome da expressão:"), _expr_name, choose, _button("Abrir pasta", open_character_folder)])
+	_char_detail.add_child(_label("Ou arraste o arquivo de imagem do Explorer para dentro desta janela.
+PNG com fundo transparente fica melhor. A imagem é copiada para a pasta do projeto.", 13, HudSkin.CREAM_DARK))
 
 
-func _build_top() -> void:
-	_top = _panel()
-	_top.name = "TopBar"
+func _build_lines_bar() -> void:
+	_lines_bar = _panel()
+	_lines_bar.name = "LinesBar"
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 6)
-	_top.add_child(v)
+	_lines_bar.add_child(v)
+	_moment_option = _option()
+	_moment_option.name = "MomentOption"
+	_moment_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_moment_option.item_selected.connect(_on_moment_option)
+	_row(v, [_label("Conversa:"), _moment_option])
+
 	_line_label = _label("", 15, HudSkin.BRASS)
 	_line_label.custom_minimum_size = Vector2(110, 0)
 	_speaker_option = _option()
@@ -928,14 +1365,7 @@ func _build_top() -> void:
 	var rm := _button("Remover", remove_portrait)
 	var flip := _button("Espelhar", flip_portrait)
 	var expr_label := _label("Expressão:")
-	_row(v, [add_label, _add_char_option, add_btn, rm, flip, expr_label, _expr_option, _button("Recarregar imagens", reload_images)])
+	var hint := _label("Arraste os retratos · roda do mouse muda o tamanho", 12, HudSkin.CREAM_DARK)
+	_row(v, [add_label, _add_char_option, add_btn, rm, flip, expr_label, _expr_option, _spacer(), hint])
 	_line_tools.append_array([add_label, _add_char_option, add_btn])
 	_portrait_tools.append_array([rm, flip, expr_label, _expr_option])
-
-	var hint := _label("Arraste os retratos · roda do mouse muda o tamanho · F2 ou ESC fecha", 12, HudSkin.CREAM_DARK)
-	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_status = _label("", 13)
-	var test := _button("Testar momento", test_moment)
-	var save_btn := _button("Salvar (Ctrl+S)", func(): save())
-	_row(v, [hint, _status, test, save_btn])
-	_line_tools.append(test)

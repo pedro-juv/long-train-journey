@@ -126,23 +126,55 @@ func _ready() -> void:
 	get_viewport().get_texture().get_image().save_png(out.path_join("fala_personagem.png"))
 	print("capturado: fala")
 	story.finish()
-	# editor de história (F2), só na memória: nada é salvo
+	# editor de história (F2), só na memória: nada é salvo no story.json
 	var ed: StoryEditor = _main.get_node("StoryEditor")
+	var real_dir := StoryAssets.characters_dir
+	StoryAssets.characters_dir = "user://captura_personagens"   # imagem de exemplo fora do projeto
 	ed.open()
-	ed.add_moment()
+	ed.add_moment({"type": "point", "station": 1, "percent": 40.0})
+	ed.add_station_moment(2, "arrive")
+	ed.select_moment(0)
+	await _wait(20)
+	get_viewport().get_texture().get_image().save_png(out.path_join("editor_quando.png"))
+	ed.select_tab(StoryEditor.Tab.CHARACTERS)
 	var cid := ed.add_character("Personagem A")
+	var bust := Image.create(300, 420, false, Image.FORMAT_RGBA8)
+	for y in 420:
+		for x in 300:
+			var head := Vector2(x, y).distance_to(Vector2(150, 110)) < 80
+			var body := y > 200 and absf(x - 150) < 60 + (y - 200) * 0.4
+			if head or body:
+				bust.set_pixel(x, y, Color(0.42, 0.45, 0.58))
+	var src := ProjectSettings.globalize_path("user://captura_retrato.png")
+	bust.save_png(src)
+	ed.import_image(cid, src)
+	await _wait(20)
+	get_viewport().get_texture().get_image().save_png(out.path_join("editor_personagens.png"))
+	ed.select_tab(StoryEditor.Tab.LINES)
 	ed._speaker_option.select(1)
 	ed._on_speaker_selected(1)
 	ed.add_portrait(cid)
 	var t: TextEdit = ed.get_node("Root/LineText")
 	t.text = "Escrevendo a fala direto na caixa..."
 	t.text_changed.emit()
-	for i in 20:
-		await get_tree().process_frame
-	get_viewport().get_texture().get_image().save_png(out.path_join("editor.png"))
+	await _wait(20)
+	get_viewport().get_texture().get_image().save_png(out.path_join("editor_falas.png"))
 	print("capturado: editor")
 	ed.close()
+	StoryAssets.characters_dir = real_dir
+	StoryAssets.clear_cache()
+	var gdir := ProjectSettings.globalize_path("user://captura_personagens".path_join(cid))
+	for f in DirAccess.get_files_at(gdir):
+		DirAccess.remove_absolute(gdir.path_join(f))
+	DirAccess.remove_absolute(gdir)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://captura_personagens"))
+	DirAccess.remove_absolute(src)
 	remove_child(_main)
 	_main.free()   # sem salvar por cima do save devolvido
 	_restore_user_files("capture")
 	get_tree().quit()
+
+
+func _wait(frames: int) -> void:
+	for i in frames:
+		await get_tree().process_frame
